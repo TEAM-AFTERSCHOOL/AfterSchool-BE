@@ -1,0 +1,93 @@
+# AGENTS.md
+
+AI 에이전트(Claude Code 등)가 이 저장소에서 작업할 때 따르는 규칙입니다.
+모든 코드는 개발자 검토를 거쳐 머지됩니다. 에이전트는 초안 작성자이며, 결정권자가 아닙니다.
+
+## 프로젝트
+
+- Spring Boot 4.2 / Java 21 / Gradle
+- JPA + PostgreSQL, Redis, Spring Security, springdoc-openapi
+- 기본 패키지: `com.teamafterschool.afterschool`
+
+### 명령어
+
+| 목적 | 명령 |
+|---|---|
+| 컴파일 | `./gradlew compileJava` |
+| 테스트 | `./gradlew test` |
+| 전체 빌드 | `./gradlew build` |
+
+`@SpringBootTest`는 PostgreSQL과 Redis가 필요합니다. 로컬에 없으면 단위 테스트(`@WebMvcTest`, `@DataJpaTest`, 순수 JUnit)로 검증하고, 통합 테스트는 CI 결과를 확인합니다.
+
+### 패키지 구조
+
+```
+com.teamafterschool.afterschool
+├── domain/{도메인명}/
+│   ├── controller/
+│   ├── service/
+│   ├── repository/
+│   ├── entity/
+│   └── dto/
+└── global/
+    ├── config/
+    ├── security/
+    ├── exception/
+    └── response/
+```
+
+## 작업 범위
+
+### 에이전트가 작성 가능 (개발자 리뷰 필수)
+
+- DTO, Controller, Repository, 설정 클래스
+- 테스트 코드
+- Swagger/OpenAPI 문서, README 등 문서
+- 리팩터링 중 동작이 바뀌지 않는 변경
+
+### 설계 합의 후 작성 (먼저 제안하고 승인받기)
+
+- `**/service/**` 의 비즈니스 규칙
+- `@Transactional` 경계 추가/변경
+- 엔티티 연관관계, 테이블 구조 변경
+- Redis 캐시/락 전략, 동시성 처리
+- 외부 API 연동
+
+이 영역은 다음 순서를 따릅니다.
+
+1. 요구사항, 엣지 케이스, 설계안을 제시하고 코드는 수정하지 않는다.
+2. 개발자가 설계를 확정한다.
+3. 확정된 시나리오를 테스트로 먼저 작성하고 개발자가 확인한다.
+4. 테스트를 통과하도록 구현한다.
+5. 의미 있는 결정은 `DECISIONS.md`에 기록한다.
+
+### 에이전트가 수정하지 않음 (제안만 가능)
+
+- `global/security/**` (인증/인가)
+- 시크릿, `application-prod*.yaml`, `.env*`
+- `.github/workflows/**`, `.claude/settings.json`, `AGENTS.md`, `DECISIONS.md`의 기존 결정 내용
+  (새 결정 추가 제안은 가능)
+
+## 코드 규칙
+
+- 엔티티에 `@Setter` 금지. 생성은 정적 팩토리 메서드 또는 빌더, 상태 변경은 의도가 드러나는 메서드로.
+- 엔티티 기본 생성자는 `@NoArgsConstructor(access = AccessLevel.PROTECTED)`.
+- 연관관계는 기본 `FetchType.LAZY`.
+- Controller는 Service만 호출하며 비즈니스 로직을 두지 않는다.
+- Controller에서 엔티티를 직접 반환하지 않고 DTO로 변환한다.
+- 예외는 `global/exception`의 공통 예외와 ErrorCode를 사용한다.
+- 서비스 클래스는 `@Transactional(readOnly = true)` 기본, 쓰기 메서드에만 `@Transactional`.
+- 비즈니스 로직을 추가하거나 바꾸면 해당 단위 테스트를 함께 작성한다.
+
+## Git
+
+- 브랜치: `develop`에서 `feature/{이슈번호}-{설명}`, `fix/{이슈번호}-{설명}`
+- 커밋 메시지: `feat: ...`, `fix: ...`, `refactor: ...`, `test: ...`, `docs: ...`, `chore: ...`
+- 커밋과 푸시는 개발자가 요청할 때만 한다.
+- `main`, `develop`에 직접 푸시하지 않는다. 항상 PR로 머지한다.
+- PR 본문에 에이전트가 작성한 부분과 사람이 설계한 부분을 구분해 적는다.
+
+## 결정 기록
+
+설계상 되돌리기 어렵거나 팀 합의가 필요한 결정은 `DECISIONS.md`를 먼저 확인하고,
+기존 결정과 충돌하는 구현은 하지 않는다. 충돌이 필요하면 개발자에게 먼저 알린다.
