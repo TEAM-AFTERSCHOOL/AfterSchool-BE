@@ -4,6 +4,7 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/
+.mcp.json
 
 ### STS ###
 .apt_generated
@@ -38,3 +39,7 @@ out/
 
 ### Claude Code drafts ###
 .claude/drafts/
+
+### Claude Code (personal) ###
+.claude/settings.local.json
+CLAUDE.local.md
