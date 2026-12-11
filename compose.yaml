@@ -1,0 +1,45 @@
+ # 로컬 개발용 인프라 (PostgreSQL, Redis)
+# 실행: docker compose up -d
+# 종료: docker compose down        (데이터 유지)
+#       docker compose down -v     (볼륨까지 삭제)
+#
+# 접속 정보는 환경변수로 덮어쓸 수 있으며, 기본값은 로컬 개발 전용입니다.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: afterschool-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-afterschool}
+      POSTGRES_USER: ${POSTGRES_USER:-afterschool}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-afterschool}
+      TZ: Asia/Seoul
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: afterschool-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:
+  redis-data:
