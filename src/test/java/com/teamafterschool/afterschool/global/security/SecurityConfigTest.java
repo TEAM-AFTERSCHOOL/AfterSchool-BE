@@ -1,7 +1,9 @@
 package com.teamafterschool.afterschool.global.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -21,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,6 +54,12 @@ class SecurityConfigTest {
     @Test
     void auth_경로는_토큰_없이_접근할_수_있다() throws Exception {
         mockMvc.perform(get("/auth/ping"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void auth_경로는_잘못된_토큰이_있어도_접근할_수_있다() throws Exception {
+        mockMvc.perform(get("/auth/ping").header(HttpHeaders.AUTHORIZATION, bearer("not-a-jwt")))
                 .andExpect(status().isOk());
     }
 
@@ -146,6 +155,33 @@ class SecurityConfigTest {
                 .andExpect(status().isOk());
     }
 
+    // --- 인증 정보 전달 ---
+
+    @Test
+    void 컨트롤러는_AuthenticationPrincipal로_AuthUser를_받는다() throws Exception {
+        String token = jwtProvider.createAccessToken(42L, Role.TEACHER);
+
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(content().string("42:TEACHER"));
+    }
+
+    // --- 세션 ---
+
+    @Test
+    void 인증에_성공해도_세션을_만들지_않는다() throws Exception {
+        mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
+    }
+
+    @Test
+    void 인증에_실패해도_세션을_만들지_않는다() throws Exception {
+        mockMvc.perform(get("/api/ping"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
+    }
+
     // --- CORS ---
 
     @Test
@@ -179,6 +215,11 @@ class SecurityConfigTest {
         @GetMapping({"/auth/ping", "/api/ping", "/teacher/ping", "/admin/ping", "/v3/api-docs/ping"})
         String ping() {
             return "ok";
+        }
+
+        @GetMapping("/api/me")
+        String me(@AuthenticationPrincipal AuthUser authUser) {
+            return authUser.userId() + ":" + authUser.role();
         }
     }
 }

@@ -6,10 +6,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.teamafterschool.afterschool.domain.user.entity.Role;
 import com.teamafterschool.afterschool.global.exception.ErrorCode;
 import com.teamafterschool.afterschool.global.security.AuthUser;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Date;
 import org.junit.jupiter.api.Test;
 
 class JwtProviderTest {
@@ -104,6 +108,39 @@ class JwtProviderTest {
 
         assertThatThrownBy(() -> providerAt(weak, NOW))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void role_클레임이_없는_액세스_토큰은_INVALID_TOKEN으로_거부된다() {
+        String token = signedAccessToken(null);
+
+        assertThatThrownBy(() -> jwtProvider.parseAccessToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 알_수_없는_role의_액세스_토큰은_INVALID_TOKEN으로_거부된다() {
+        String token = signedAccessToken("SUPERUSER");
+
+        assertThatThrownBy(() -> jwtProvider.parseAccessToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    /** 올바른 키로 서명했지만 role 클레임만 조작한 액세스 토큰. */
+    private static String signedAccessToken(String role) {
+        var builder = Jwts.builder()
+                .subject("1")
+                .claim("type", "access")
+                .issuedAt(Date.from(NOW))
+                .expiration(Date.from(NOW.plus(Duration.ofMinutes(30))));
+        if (role != null) {
+            builder.claim("role", role);
+        }
+        return builder.signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
     }
 
     private static JwtProvider providerAt(JwtProperties properties, Instant instant) {

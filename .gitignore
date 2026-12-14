@@ -43,3 +43,6 @@ out/
 ### Claude Code (personal) ###
 .claude/settings.local.json
 CLAUDE.local.md
+
+#env
+.env
