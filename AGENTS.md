@@ -46,7 +46,7 @@ com.teamafterschool.afterschool
 - 리팩터링 중 동작이 바뀌지 않는 변경
 
 ### 설계 합의 후 작성 (먼저 제안하고 승인받기)
-
+- `global/security/**` 인증/인가 (시크릿 값 제외)
 - `**/service/**` 의 비즈니스 규칙
 - `@Transactional` 경계 추가/변경
 - 엔티티 연관관계, 테이블 구조 변경
@@ -63,7 +63,6 @@ com.teamafterschool.afterschool
 
 ### 에이전트가 수정하지 않음 (제안만 가능)
 
-- `global/security/**` (인증/인가)
 - 시크릿, `application-prod*.yaml`, `.env*`
 - `.github/workflows/**`, `.claude/settings.json`, `AGENTS.md`, `DECISIONS.md`의 기존 결정 내용
   (새 결정 추가 제안은 가능)
