@@ -22,8 +22,6 @@
       "Bash(git merge*)",
       "Bash(git rebase*)",
       "Bash(gh pr create*)",
-      "Edit(src/main/java/**/global/security/**)",
-      "Write(src/main/java/**/global/security/**)",
       "Edit(build.gradle)",
       "Edit(DECISIONS.md)"
     ],
