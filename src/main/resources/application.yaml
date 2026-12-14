@@ -1,3 +1,13 @@
 spring:
   application:
     name: AFTERSCHOOL
+
+jwt:
+  secret: ${JWT_SECRET}
+  access-token-validity: 30m
+  refresh-token-validity: 14d
+
+app:
+  security:
+    swagger-enabled: false
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

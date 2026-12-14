@@ -1,0 +1,112 @@
+package com.teamafterschool.afterschool.global.security.jwt;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.teamafterschool.afterschool.domain.user.entity.Role;
+import com.teamafterschool.afterschool.global.exception.ErrorCode;
+import com.teamafterschool.afterschool.global.security.AuthUser;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import org.junit.jupiter.api.Test;
+
+class JwtProviderTest {
+
+    private static final String SECRET = "test-secret-key-must-be-at-least-256-bits-long-0123456789";
+    private static final String OTHER_SECRET = "other-secret-key-must-be-at-least-256-bits-long-987654321";
+    private static final Instant NOW = Instant.parse("2026-12-14T00:00:00Z");
+
+    private final JwtProperties properties =
+            new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14));
+    private final JwtProvider jwtProvider = providerAt(properties, NOW);
+
+    @Test
+    void 액세스_토큰에서_사용자_ID와_역할을_꺼낼_수_있다() {
+        String token = jwtProvider.createAccessToken(1L, Role.TEACHER);
+
+        AuthUser authUser = jwtProvider.parseAccessToken(token);
+
+        assertThat(authUser.userId()).isEqualTo(1L);
+        assertThat(authUser.role()).isEqualTo(Role.TEACHER);
+    }
+
+    @Test
+    void 만료된_액세스_토큰은_EXPIRED_TOKEN으로_거부된다() {
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        JwtProvider later = providerAt(properties, NOW.plus(Duration.ofMinutes(31)));
+
+        assertThatThrownBy(() -> later.parseAccessToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.EXPIRED_TOKEN);
+    }
+
+    @Test
+    void 만료_직전의_액세스_토큰은_통과한다() {
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        JwtProvider later = providerAt(properties, NOW.plus(Duration.ofMinutes(29)));
+
+        assertThat(later.parseAccessToken(token).userId()).isEqualTo(1L);
+    }
+
+    @Test
+    void 다른_키로_서명된_토큰은_INVALID_TOKEN으로_거부된다() {
+        JwtProvider other = providerAt(
+                new JwtProperties(OTHER_SECRET, Duration.ofMinutes(30), Duration.ofDays(14)), NOW);
+        String token = other.createAccessToken(1L, Role.ADMIN);
+
+        assertThatThrownBy(() -> jwtProvider.parseAccessToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 형식이_잘못된_토큰은_INVALID_TOKEN으로_거부된다() {
+        assertThatThrownBy(() -> jwtProvider.parseAccessToken("not-a-jwt"))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 리프레시_토큰은_액세스_토큰으로_쓸_수_없다() {
+        String refreshToken = jwtProvider.createRefreshToken(1L);
+
+        assertThatThrownBy(() -> jwtProvider.parseAccessToken(refreshToken))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 리프레시_토큰에서_사용자_ID를_꺼낼_수_있다() {
+        String refreshToken = jwtProvider.createRefreshToken(7L);
+
+        assertThat(jwtProvider.parseRefreshToken(refreshToken)).isEqualTo(7L);
+    }
+
+    @Test
+    void 액세스_토큰은_리프레시_토큰으로_쓸_수_없다() {
+        String accessToken = jwtProvider.createAccessToken(7L, Role.STUDENT);
+
+        assertThatThrownBy(() -> jwtProvider.parseRefreshToken(accessToken))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 시크릿이_256비트보다_짧으면_생성할_수_없다() {
+        JwtProperties weak = new JwtProperties("short", Duration.ofMinutes(30), Duration.ofDays(14));
+
+        assertThatThrownBy(() -> providerAt(weak, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static JwtProvider providerAt(JwtProperties properties, Instant instant) {
+        return new JwtProvider(properties, Clock.fixed(instant, ZoneOffset.UTC));
+    }
+}

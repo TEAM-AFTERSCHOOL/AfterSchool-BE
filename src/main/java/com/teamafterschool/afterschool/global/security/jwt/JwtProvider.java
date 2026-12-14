@@ -1,0 +1,113 @@
+package com.teamafterschool.afterschool.global.security.jwt;
+
+import com.teamafterschool.afterschool.domain.user.entity.Role;
+import com.teamafterschool.afterschool.global.exception.ErrorCode;
+import com.teamafterschool.afterschool.global.security.AuthUser;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Date;
+import javax.crypto.SecretKey;
+import org.springframework.stereotype.Component;
+
+@Component
+public class JwtProvider {
+
+    private static final int MIN_SECRET_BYTES = 32; // HS256 최소 256비트
+    private static final String CLAIM_ROLE = "role";
+    private static final String CLAIM_TYPE = "type";
+    private static final String TYPE_ACCESS = "access";
+    private static final String TYPE_REFRESH = "refresh";
+
+    private final JwtProperties properties;
+    private final Clock clock;
+    private final SecretKey key;
+    private final JwtParser parser;
+
+    public JwtProvider(JwtProperties properties, Clock clock) {
+        this.properties = properties;
+        this.clock = clock;
+        this.key = createKey(properties.secret());
+        this.parser = Jwts.parser()
+                .verifyWith(key)
+                .clock(() -> Date.from(clock.instant()))
+                .build();
+    }
+
+    public String createAccessToken(Long userId, Role role) {
+        Instant now = clock.instant();
+        return Jwts.builder()
+                .subject(String.valueOf(userId))
+                .claim(CLAIM_ROLE, role.name())
+                .claim(CLAIM_TYPE, TYPE_ACCESS)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(properties.accessTokenValidity())))
+                .signWith(key)
+                .compact();
+    }
+
+    public String createRefreshToken(Long userId) {
+        Instant now = clock.instant();
+        return Jwts.builder()
+                .subject(String.valueOf(userId))
+                .claim(CLAIM_TYPE, TYPE_REFRESH)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(properties.refreshTokenValidity())))
+                .signWith(key)
+                .compact();
+    }
+
+    public AuthUser parseAccessToken(String token) {
+        Claims claims = parse(token, TYPE_ACCESS);
+        try {
+            String role = claims.get(CLAIM_ROLE, String.class);
+            if (role == null) {
+                throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN);
+            }
+            return new AuthUser(Long.parseLong(claims.getSubject()), Role.valueOf(role));
+        } catch (IllegalArgumentException | JwtException e) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
+        }
+    }
+
+    public Long parseRefreshToken(String token) {
+        Claims claims = parse(token, TYPE_REFRESH);
+        try {
+            return Long.parseLong(claims.getSubject());
+        } catch (IllegalArgumentException e) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
+        }
+    }
+
+    private Claims parse(String token, String expectedType) {
+        Claims claims;
+        try {
+            claims = parser.parseSignedClaims(token).getPayload();
+        } catch (ExpiredJwtException e) {
+            throw new JwtAuthenticationException(ErrorCode.EXPIRED_TOKEN, e);
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
+        }
+        if (!expectedType.equals(claims.get(CLAIM_TYPE, String.class))) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN);
+        }
+        return claims;
+    }
+
+    private static SecretKey createKey(String secret) {
+        if (secret == null) {
+            throw new IllegalArgumentException("jwt.secret이 설정되지 않았습니다.");
+        }
+        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length < MIN_SECRET_BYTES) {
+            throw new IllegalArgumentException("jwt.secret은 256비트(32바이트) 이상이어야 합니다.");
+        }
+        return Keys.hmacShaKeyFor(bytes);
+    }
+}
