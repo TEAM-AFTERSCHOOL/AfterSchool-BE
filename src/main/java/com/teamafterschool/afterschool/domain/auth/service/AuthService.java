@@ -36,8 +36,6 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), student.getPassword())){
             throw invalidCredentials();
         }
-//                .filter(s -> passwordEncoder.matches(request.password(), s.getPassword()))
-//                .orElseThrow(AuthService::invalidCredentials);
 
         return issueTokens(student.getId(), Role.STUDENT, !student.isInitialized());
     }
