@@ -1,6 +1,14 @@
 spring:
   application:
     name: AFTERSCHOOL
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  config:
+    import: optional:file:.env[.properties]
 
 jwt:
   secret: ${JWT_SECRET}
@@ -10,4 +18,4 @@ jwt:
 app:
   security:
     swagger-enabled: false
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
