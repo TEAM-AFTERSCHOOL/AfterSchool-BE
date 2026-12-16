@@ -2,8 +2,10 @@ package com.teamafterschool.afterschool.domain.user.entity;
 
 import com.teamafterschool.afterschool.global.common.BaseEntity;
 import jakarta.persistence.*;
+import lombok.Getter;
 
 @Entity
+@Getter
 public class TeacherEntity extends BaseEntity {
 
     @Id
