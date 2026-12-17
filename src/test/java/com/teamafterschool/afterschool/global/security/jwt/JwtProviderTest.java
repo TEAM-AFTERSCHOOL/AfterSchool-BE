@@ -77,7 +77,7 @@ class JwtProviderTest {
 
     @Test
     void 리프레시_토큰은_액세스_토큰으로_쓸_수_없다() {
-        String refreshToken = jwtProvider.createRefreshToken(1L);
+        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
 
         assertThatThrownBy(() -> jwtProvider.parseAccessToken(refreshToken))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -86,10 +86,41 @@ class JwtProviderTest {
     }
 
     @Test
-    void 리프레시_토큰에서_사용자_ID를_꺼낼_수_있다() {
-        String refreshToken = jwtProvider.createRefreshToken(7L);
+    void 리프레시_토큰에서_사용자_ID와_역할을_꺼낼_수_있다() {
+        String refreshToken = jwtProvider.createRefreshToken(7L, Role.TEACHER);
 
-        assertThat(jwtProvider.parseRefreshToken(refreshToken)).isEqualTo(7L);
+        AuthUser authUser = jwtProvider.parseRefreshToken(refreshToken);
+
+        assertThat(authUser.userId()).isEqualTo(7L);
+        assertThat(authUser.role()).isEqualTo(Role.TEACHER);
+    }
+
+    @Test
+    void 같은_ID와_시각이어도_역할이_다르면_리프레시_토큰이_다르다() {
+        String studentToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+        String teacherToken = jwtProvider.createRefreshToken(1L, Role.TEACHER);
+
+        assertThat(studentToken).isNotEqualTo(teacherToken);
+    }
+
+    @Test
+    void role_클레임이_없는_리프레시_토큰은_INVALID_TOKEN으로_거부된다() {
+        String token = signedToken("refresh", null);
+
+        assertThatThrownBy(() -> jwtProvider.parseRefreshToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 알_수_없는_role의_리프레시_토큰은_INVALID_TOKEN으로_거부된다() {
+        String token = signedToken("refresh", "SUPERUSER");
+
+        assertThatThrownBy(() -> jwtProvider.parseRefreshToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
     }
 
     @Test
@@ -132,9 +163,14 @@ class JwtProviderTest {
 
     /** 올바른 키로 서명했지만 role 클레임만 조작한 액세스 토큰. */
     private static String signedAccessToken(String role) {
+        return signedToken("access", role);
+    }
+
+    /** 올바른 키로 서명했지만 role 클레임만 조작한 토큰. */
+    private static String signedToken(String type, String role) {
         var builder = Jwts.builder()
                 .subject("1")
-                .claim("type", "access")
+                .claim("type", type)
                 .issuedAt(Date.from(NOW))
                 .expiration(Date.from(NOW.plus(Duration.ofMinutes(30))));
         if (role != null) {

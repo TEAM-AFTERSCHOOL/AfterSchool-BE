@@ -3,6 +3,7 @@ package com.teamafterschool.afterschool.global.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -14,6 +15,7 @@ import com.teamafterschool.afterschool.global.security.handler.RestAccessDeniedH
 import com.teamafterschool.afterschool.global.security.handler.RestAuthenticationEntryPoint;
 import com.teamafterschool.afterschool.global.security.jwt.JwtProperties;
 import com.teamafterschool.afterschool.global.security.jwt.JwtProvider;
+import jakarta.servlet.http.Cookie;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,6 +28,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(
@@ -99,7 +102,7 @@ class SecurityConfigTest {
 
     @Test
     void 리프레시_토큰으로_API를_호출하면_401_INVALID_TOKEN() throws Exception {
-        String refresh = jwtProvider.createRefreshToken(1L);
+        String refresh = jwtProvider.createRefreshToken(1L, Role.STUDENT);
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(refresh)))
                 .andExpect(status().isUnauthorized())
@@ -182,6 +185,99 @@ class SecurityConfigTest {
                 .andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
     }
 
+    // --- 쿠키 인증 ---
+
+    @Test
+    void access_token_쿠키로_인증할_수_있다() throws Exception {
+        String token = jwtProvider.createAccessToken(42L, Role.STUDENT);
+
+        mockMvc.perform(get("/api/me").cookie(accessCookie(token)))
+                .andExpect(status().isOk())
+                .andExpect(content().string("42:STUDENT"));
+    }
+
+    @Test
+    void 쿠키와_헤더가_모두_있으면_쿠키의_토큰을_쓴다() throws Exception {
+        String cookieToken = jwtProvider.createAccessToken(42L, Role.STUDENT);
+        String headerToken = jwtProvider.createAccessToken(7L, Role.TEACHER);
+
+        mockMvc.perform(get("/api/me")
+                        .cookie(accessCookie(cookieToken))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(headerToken)))
+                .andExpect(status().isOk())
+                .andExpect(content().string("42:STUDENT"));
+    }
+
+    @Test
+    void 잘못된_access_token_쿠키면_401_INVALID_TOKEN() throws Exception {
+        mockMvc.perform(get("/api/ping").cookie(accessCookie("not-a-jwt")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+    }
+
+    @Test
+    void access_token_쿠키에_리프레시_토큰을_넣으면_401_INVALID_TOKEN() throws Exception {
+        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+
+        mockMvc.perform(get("/api/ping").cookie(accessCookie(refreshToken)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+    }
+
+    @Test
+    void 비어_있는_access_token_쿠키는_토큰이_없는_것으로_본다() throws Exception {
+        mockMvc.perform(get("/api/ping").cookie(accessCookie("")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    // --- CSRF (Origin 검증) ---
+
+    @Test
+    void 허용되지_않은_origin의_쿠키_인증_POST는_403으로_거부된다() throws Exception {
+        mockMvc.perform(post("/api/ping")
+                        .header(HttpHeaders.ORIGIN, "http://evil.example")
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void origin이_null인_쿠키_인증_POST는_403으로_거부된다() throws Exception {
+        mockMvc.perform(post("/api/ping")
+                        .header(HttpHeaders.ORIGIN, "null")
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 허용된_origin의_쿠키_인증_POST는_통과한다() throws Exception {
+        mockMvc.perform(post("/api/ping")
+                        .header(HttpHeaders.ORIGIN, "http://localhost:3000")
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void API와_같은_origin의_POST는_통과한다() throws Exception {
+        mockMvc.perform(post("/api/ping")
+                        .header(HttpHeaders.ORIGIN, "http://localhost")
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void origin이_없는_POST는_브라우저_요청이_아니므로_통과한다() throws Exception {
+        mockMvc.perform(post("/api/ping")
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 허용되지_않은_origin의_auth_경로_POST도_403으로_거부된다() throws Exception {
+        mockMvc.perform(post("/auth/ping").header(HttpHeaders.ORIGIN, "http://evil.example"))
+                .andExpect(status().isForbidden());
+    }
+
     // --- CORS ---
 
     @Test
@@ -209,11 +305,20 @@ class SecurityConfigTest {
         return "Bearer " + token;
     }
 
+    private static Cookie accessCookie(String token) {
+        return new Cookie(TokenCookieProvider.ACCESS_TOKEN, token);
+    }
+
     @RestController
     static class PingController {
 
         @GetMapping({"/auth/ping", "/api/ping", "/teacher/ping", "/admin/ping", "/v3/api-docs/ping"})
         String ping() {
+            return "ok";
+        }
+
+        @PostMapping({"/auth/ping", "/api/ping"})
+        String postPing() {
             return "ok";
         }
 

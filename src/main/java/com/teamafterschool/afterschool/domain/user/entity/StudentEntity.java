@@ -2,8 +2,10 @@ package com.teamafterschool.afterschool.domain.user.entity;
 
 import com.teamafterschool.afterschool.global.common.BaseEntity;
 import jakarta.persistence.*;
+import lombok.Getter;
 
 @Entity
+@Getter
 public class StudentEntity extends BaseEntity {
 
     @Id
@@ -11,7 +13,7 @@ public class StudentEntity extends BaseEntity {
     private Long id;
 
     @Column(unique = true, nullable = false)
-    private String studentId;
+    private String studentNumber;
 
     @Column(nullable = false)
     private String name;
