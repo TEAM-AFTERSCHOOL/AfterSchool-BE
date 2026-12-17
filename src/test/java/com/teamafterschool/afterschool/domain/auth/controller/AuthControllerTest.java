@@ -14,6 +14,8 @@ import com.teamafterschool.afterschool.global.security.handler.RestAuthenticatio
 import com.teamafterschool.afterschool.global.security.jwt.JwtProvider;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -25,6 +27,8 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -98,6 +102,39 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data").doesNotExist())
                 .andExpect(jsonPath("$.error.code").value("INVALID_CREDENTIALS"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"name\":\"홍길동\",\"password\":\"password123\"}",
+            "{\"studentNumber\":\"2202\",\"password\":\"password123\"}",
+            "{\"studentNumber\":\"2202\",\"name\":\"홍길동\"}",
+            "{\"studentNumber\":\"\",\"name\":\"홍길동\",\"password\":\"password123\"}",
+            "{\"studentNumber\":\"2202\",\"name\":\"   \",\"password\":\"password123\"}"
+    })
+    void 필드가_없거나_비어_있으면_400_INVALID_INPUT이고_로그인을_시도하지_않는다(String body) throws Exception {
+        mockMvc.perform(post("/auth/student/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        verify(authService, never()).loginStudent(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{\"studentNumber\":"})
+    void 바디가_없거나_JSON_형식이_잘못되면_400_INVALID_INPUT이다(String body) throws Exception {
+        mockMvc.perform(post("/auth/student/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+
+        verify(authService, never()).loginStudent(any());
     }
 
     @Test
