@@ -102,7 +102,7 @@ class SecurityConfigTest {
 
     @Test
     void 리프레시_토큰으로_API를_호출하면_401_INVALID_TOKEN() throws Exception {
-        String refresh = jwtProvider.createRefreshToken(1L);
+        String refresh = jwtProvider.createRefreshToken(1L, Role.STUDENT);
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(refresh)))
                 .andExpect(status().isUnauthorized())
@@ -217,7 +217,7 @@ class SecurityConfigTest {
 
     @Test
     void access_token_쿠키에_리프레시_토큰을_넣으면_401_INVALID_TOKEN() throws Exception {
-        String refreshToken = jwtProvider.createRefreshToken(1L);
+        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
 
         mockMvc.perform(get("/api/ping").cookie(accessCookie(refreshToken)))
                 .andExpect(status().isUnauthorized())

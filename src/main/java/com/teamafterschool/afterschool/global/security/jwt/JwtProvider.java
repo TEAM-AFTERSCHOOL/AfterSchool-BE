@@ -52,10 +52,11 @@ public class JwtProvider {
                 .compact();
     }
 
-    public String createRefreshToken(Long userId) {
+    public String createRefreshToken(Long userId, Role role) {
         Instant now = clock.instant();
         return Jwts.builder()
                 .subject(String.valueOf(userId))
+                .claim(CLAIM_ROLE, role.name())
                 .claim(CLAIM_TYPE, TYPE_REFRESH)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(properties.refreshTokenValidity())))
@@ -64,7 +65,15 @@ public class JwtProvider {
     }
 
     public AuthUser parseAccessToken(String token) {
-        Claims claims = parse(token, TYPE_ACCESS);
+        return toAuthUser(parse(token, TYPE_ACCESS));
+    }
+
+    // role이 없는 리프레시 토큰은 어느 계정(학생/교직원)의 것인지 확인할 수 없으므로 거부한다.
+    public AuthUser parseRefreshToken(String token) {
+        return toAuthUser(parse(token, TYPE_REFRESH));
+    }
+
+    private static AuthUser toAuthUser(Claims claims) {
         try {
             String role = claims.get(CLAIM_ROLE, String.class);
             if (role == null) {
@@ -72,15 +81,6 @@ public class JwtProvider {
             }
             return new AuthUser(Long.parseLong(claims.getSubject()), Role.valueOf(role));
         } catch (IllegalArgumentException | JwtException e) {
-            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
-        }
-    }
-
-    public Long parseRefreshToken(String token) {
-        Claims claims = parse(token, TYPE_REFRESH);
-        try {
-            return Long.parseLong(claims.getSubject());
-        } catch (IllegalArgumentException e) {
             throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
         }
     }
