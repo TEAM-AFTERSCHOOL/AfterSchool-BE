@@ -5,9 +5,15 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
 @RestControllerAdvice
@@ -48,6 +54,47 @@ public class GlobalExceptionHandler {
 
         ErrorCode errorCode = ErrorCode.INVALID_INPUT;
         return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.fail(errorCode));
+    }
+
+    // 필수 쿼리 파라미터 누락. (예: "page: 필수 파라미터가 없습니다")
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingServletRequestParameter(
+            MissingServletRequestParameterException e) {
+        String message = e.getParameterName() + ": 필수 파라미터가 없습니다";
+        log.warn("MissingServletRequestParameterException: {}", message);
+
+        ErrorCode errorCode = ErrorCode.INVALID_INPUT;
+        return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.fail(errorCode, message));
+    }
+
+    // 경로 변수, 쿼리 파라미터의 타입 변환 실패. (예: "id: 형식이 올바르지 않습니다")
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodArgumentTypeMismatch(MethodArgumentTypeMismatchException e) {
+        String message = e.getName() + ": 형식이 올바르지 않습니다";
+        log.warn("MethodArgumentTypeMismatchException: {}", message);
+
+        ErrorCode errorCode = ErrorCode.INVALID_INPUT;
+        return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.fail(errorCode, message));
+    }
+
+    // 상황 안내 메시지가 필요 없는 Spring MVC 예외(404, 405, 415).
+    // 모두 Spring의 ErrorResponse를 구현하므로 상태 코드와 헤더(405의 Allow 등)를 그대로 쓴다.
+    @ExceptionHandler({
+            NoResourceFoundException.class,
+            NoHandlerFoundException.class,
+            HttpRequestMethodNotSupportedException.class,
+            HttpMediaTypeNotSupportedException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleSpringMvcException(Exception e) {
+        org.springframework.web.ErrorResponse errorResponse = (org.springframework.web.ErrorResponse) e;
+        log.warn("{}: {}", e.getClass().getSimpleName(), e.getMessage());
+
+        ErrorCode errorCode = ErrorCode.from(errorResponse.getStatusCode());
+        return ResponseEntity.status(errorResponse.getStatusCode())
+                .headers(errorResponse.getHeaders())
                 .body(ApiResponse.fail(errorCode));
     }
 }

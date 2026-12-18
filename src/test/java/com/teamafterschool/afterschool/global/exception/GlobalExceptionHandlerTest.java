@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,8 +16,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 class GlobalExceptionHandlerTest {
@@ -83,6 +86,52 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void 필수_파라미터가_없으면_400_INVALID_INPUT과_파라미터_이름을_안내한다() throws Exception {
+        mockMvc.perform(get("/test/param"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.message").value(startsWith("page: ")));
+    }
+
+    @Test
+    void 파라미터_타입이_맞지_않으면_400_INVALID_INPUT과_파라미터_이름을_안내한다() throws Exception {
+        mockMvc.perform(get("/test/path/abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.message").value(startsWith("id: ")));
+    }
+
+    @Test
+    void 없는_경로는_404_NOT_FOUND이다() throws Exception {
+        mockMvc.perform(get("/test/unknown"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.error.message").value(ErrorCode.NOT_FOUND.getMessage()));
+    }
+
+    @Test
+    void 지원하지_않는_메서드는_405_METHOD_NOT_ALLOWED와_Allow_헤더를_응답한다() throws Exception {
+        mockMvc.perform(post("/test/ok"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", "GET"))
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("METHOD_NOT_ALLOWED"));
+    }
+
+    @Test
+    void 지원하지_않는_Content_Type은_415_UNSUPPORTED_MEDIA_TYPE이다() throws Exception {
+        mockMvc.perform(post("/test/valid")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("title"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
+    }
+
+    @Test
     void ErrorCode_없이_비즈니스_예외를_만들_수_없다() {
         assertThatThrownBy(() -> new BusinessException(null))
                 .isInstanceOf(NullPointerException.class);
@@ -114,6 +163,16 @@ class GlobalExceptionHandlerTest {
         @PostMapping("/test/valid")
         ApiResponse<Void> valid(@Valid @RequestBody ValidRequest request) {
             return ApiResponse.ok();
+        }
+
+        @GetMapping("/test/param")
+        ApiResponse<Integer> param(@RequestParam int page) {
+            return ApiResponse.ok(page);
+        }
+
+        @GetMapping("/test/path/{id}")
+        ApiResponse<Long> path(@PathVariable Long id) {
+            return ApiResponse.ok(id);
         }
     }
 
