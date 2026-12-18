@@ -24,6 +24,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import tools.jackson.databind.json.JsonMapper;
 
 @Configuration
 @EnableWebSecurity
@@ -31,13 +32,24 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-    private static final String[] PUBLIC_PATHS = {"/auth/**"};
+    // API 명세서에서 인증이 X인 경로만 나열한다. /api/v1/auth/logout은 인증이 필요하므로 /api/v1/auth/** 와일드카드를 쓰지 않는다.
+    private static final String[] PUBLIC_PATHS = {
+            "/api/v1/students/login",
+            "/api/v1/auth/login",
+            "/api/v1/auth/signup",
+            "/api/v1/auth/email/send",
+            "/api/v1/auth/email/verify",
+            "/api/v1/auth/password/reset"
+    };
+    public static final String LOGOUT_PATH = "/api/v1/auth/logout";
     private static final String[] SWAGGER_PATHS = {"/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html"};
 
     private final AppSecurityProperties securityProperties;
     private final JwtProvider jwtProvider;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
+    private final AccessTokenBlacklist accessTokenBlacklist;
+    private final JsonMapper jsonMapper;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -53,14 +65,15 @@ public class SecurityConfig {
                     if (securityProperties.swaggerEnabled()) {
                         auth.requestMatchers(SWAGGER_PATHS).permitAll();
                     }
-                    auth.requestMatchers("/admin/**").hasRole(Role.ADMIN.name())
-                            .requestMatchers("/teacher/**").hasAnyRole(Role.TEACHER.name(), Role.ADMIN.name())
+                    auth.requestMatchers("/api/v1/admin/**").hasRole(Role.ADMIN.name())
+                            .requestMatchers("/api/v1/teachers/**").hasAnyRole(Role.TEACHER.name(), Role.ADMIN.name())
                             .anyRequest().authenticated();
                 })
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
-                .addFilterBefore(new JwtAuthenticationFilter(jwtProvider), UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(new JwtAuthenticationFilter(jwtProvider, accessTokenBlacklist, jsonMapper),
+                        UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

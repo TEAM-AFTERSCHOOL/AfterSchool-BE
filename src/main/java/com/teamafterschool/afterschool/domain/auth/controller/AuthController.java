@@ -6,17 +6,20 @@ import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.service.AuthService;
 import com.teamafterschool.afterschool.global.common.ApiResponse;
 import com.teamafterschool.afterschool.global.security.TokenCookieProvider;
+import com.teamafterschool.afterschool.global.security.jwt.AccessTokenResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/auth")
+@RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class AuthController {
 
@@ -24,12 +27,24 @@ public class AuthController {
     private final TokenCookieProvider tokenCookieProvider;
 
     // 토큰은 HttpOnly 쿠키로만 내려주고 바디에는 담지 않는다. (D-005)
-    @PostMapping("/student/login")
+    @PostMapping("/students/login")
     public ResponseEntity<ApiResponse<LoginResponse>> loginStudent(@Valid @RequestBody StudentLoginRequest request) {
         LoginResult result = authService.loginStudent(request);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.accessToken(result.accessToken()).toString())
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.refreshToken(result.refreshToken()).toString())
                 .body(ApiResponse.ok(LoginResponse.from(result)));
+    }
+
+    // 학생·교직원·어드민 공통. 토큰이 잘못되어 401이 나는 경우의 쿠키 삭제는 RestAuthenticationEntryPoint가 맡는다.
+    @PostMapping("/auth/logout")
+    public ResponseEntity<ApiResponse<Void>> logout(
+            HttpServletRequest request,
+            @CookieValue(name = TokenCookieProvider.REFRESH_TOKEN, required = false) String refreshToken) {
+        authService.logout(AccessTokenResolver.resolve(request), refreshToken);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireAccessToken().toString())
+                .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireRefreshToken().toString())
+                .body(ApiResponse.ok());
     }
 }

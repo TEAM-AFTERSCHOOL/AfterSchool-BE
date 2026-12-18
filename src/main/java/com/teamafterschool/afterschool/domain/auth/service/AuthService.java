@@ -8,6 +8,9 @@ import com.teamafterschool.afterschool.domain.user.entity.StudentEntity;
 import com.teamafterschool.afterschool.domain.user.repository.StudentRepository;
 import com.teamafterschool.afterschool.global.exception.BusinessException;
 import com.teamafterschool.afterschool.global.exception.ErrorCode;
+import com.teamafterschool.afterschool.global.security.AccessTokenBlacklist;
+import com.teamafterschool.afterschool.global.security.AuthUser;
+import com.teamafterschool.afterschool.global.security.jwt.AccessTokenClaims;
 import com.teamafterschool.afterschool.global.security.jwt.JwtProvider;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +28,7 @@ public class AuthService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtProvider jwtProvider;
+    private final AccessTokenBlacklist accessTokenBlacklist;
 
     // 계정이 없을 때 비교할 해시. 실제 비밀번호와 같은 인코더로 만들어 BCrypt cost가 같다.
     private final String dummyPasswordHash;
@@ -32,11 +36,13 @@ public class AuthService {
     public AuthService(StudentRepository studentRepository,
                        RefreshTokenRepository refreshTokenRepository,
                        PasswordEncoder passwordEncoder,
-                       JwtProvider jwtProvider) {
+                       JwtProvider jwtProvider,
+                       AccessTokenBlacklist accessTokenBlacklist) {
         this.studentRepository = studentRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtProvider = jwtProvider;
+        this.accessTokenBlacklist = accessTokenBlacklist;
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -59,6 +65,24 @@ public class AuthService {
         }
 
         return issueTokens(student.getId(), Role.STUDENT, !student.isInitialized());
+    }
+
+    /**
+     * 학생·교직원·어드민 공통 로그아웃. 액세스 토큰은 인증 필터에서 이미 검증됐다.
+     * 액세스 토큰은 만료 전까지 블랙리스트로 막고, 리프레시 토큰은 Redis에서 지운다.
+     * 리프레시 토큰 쿠키가 있으면 저장된 값과 같을 때만 지워 다른 기기의 세션을 건드리지 않는다.
+     * 쿠키가 없는 클라이언트(Swagger 등)는 비교할 값이 없으므로 사용자의 리프레시 토큰을 지운다.
+     */
+    public void logout(String accessToken, String refreshToken) {
+        AccessTokenClaims claims = jwtProvider.parseAccessTokenClaims(accessToken);
+        accessTokenBlacklist.add(claims.tokenId(), claims.expiresAt());
+
+        AuthUser user = claims.authUser();
+        if (refreshToken == null || refreshToken.isBlank()) {
+            refreshTokenRepository.delete(user.role(), user.userId());
+        } else {
+            refreshTokenRepository.deleteIfMatches(user.role(), user.userId(), refreshToken);
+        }
     }
 
     private LoginResult issueTokens(Long userId, Role role, boolean initialSetupRequired) {

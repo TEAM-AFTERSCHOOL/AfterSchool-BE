@@ -37,14 +37,42 @@ class JwtProviderTest {
     }
 
     @Test
-    void 만료된_액세스_토큰은_EXPIRED_TOKEN으로_거부된다() {
+    void 액세스_토큰에는_블랙리스트_키로_쓸_jti와_만료_시각이_들어_있다() {
+        AccessTokenClaims claims = jwtProvider.parseAccessTokenClaims(jwtProvider.createAccessToken(1L, Role.STUDENT));
+
+        assertThat(claims.authUser()).isEqualTo(new AuthUser(1L, Role.STUDENT));
+        assertThat(claims.tokenId()).isNotBlank();
+        assertThat(claims.expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+    }
+
+    @Test
+    void 같은_사용자와_시각이어도_액세스_토큰마다_jti가_다르다() {
+        String first = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String second = jwtProvider.createAccessToken(1L, Role.STUDENT);
+
+        assertThat(jwtProvider.parseAccessTokenClaims(first).tokenId())
+                .isNotEqualTo(jwtProvider.parseAccessTokenClaims(second).tokenId());
+    }
+
+    @Test
+    void jti가_없는_액세스_토큰은_블랙리스트로_막을_수_없으므로_INVALID_TOKEN으로_거부된다() {
+        String token = signedAccessToken("STUDENT");
+
+        assertThatThrownBy(() -> jwtProvider.parseAccessTokenClaims(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
+    void 만료된_액세스_토큰은_TOKEN_EXPIRED으로_거부된다() {
         String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
         JwtProvider later = providerAt(properties, NOW.plus(Duration.ofMinutes(31)));
 
         assertThatThrownBy(() -> later.parseAccessToken(token))
                 .isInstanceOf(JwtAuthenticationException.class)
                 .extracting("errorCode")
-                .isEqualTo(ErrorCode.EXPIRED_TOKEN);
+                .isEqualTo(ErrorCode.TOKEN_EXPIRED);
     }
 
     @Test

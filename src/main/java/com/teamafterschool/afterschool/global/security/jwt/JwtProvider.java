@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Date;
+import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.springframework.stereotype.Component;
 
@@ -46,6 +47,7 @@ public class JwtProvider {
                 .subject(String.valueOf(userId))
                 .claim(CLAIM_ROLE, role.name())
                 .claim(CLAIM_TYPE, TYPE_ACCESS)
+                .id(UUID.randomUUID().toString())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(properties.accessTokenValidity())))
                 .signWith(key)
@@ -65,7 +67,18 @@ public class JwtProvider {
     }
 
     public AuthUser parseAccessToken(String token) {
-        return toAuthUser(parse(token, TYPE_ACCESS));
+        return parseAccessTokenClaims(token).authUser();
+    }
+
+    // jti가 없는 액세스 토큰은 로그아웃해도 블랙리스트로 막을 수 없으므로 거부한다.
+    public AccessTokenClaims parseAccessTokenClaims(String token) {
+        Claims claims = parse(token, TYPE_ACCESS);
+        AuthUser authUser = toAuthUser(claims);
+        String tokenId = claims.getId();
+        if (tokenId == null || tokenId.isBlank()) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN);
+        }
+        return new AccessTokenClaims(authUser, tokenId, claims.getExpiration().toInstant());
     }
 
     // role이 없는 리프레시 토큰은 어느 계정(학생/교직원)의 것인지 확인할 수 없으므로 거부한다.
@@ -90,7 +103,7 @@ public class JwtProvider {
         try {
             claims = parser.parseSignedClaims(token).getPayload();
         } catch (ExpiredJwtException e) {
-            throw new JwtAuthenticationException(ErrorCode.EXPIRED_TOKEN, e);
+            throw new JwtAuthenticationException(ErrorCode.TOKEN_EXPIRED, e);
         } catch (JwtException | IllegalArgumentException e) {
             throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
         }

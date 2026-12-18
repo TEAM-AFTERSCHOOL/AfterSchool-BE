@@ -1,6 +1,10 @@
 package com.teamafterschool.afterschool.global.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -26,6 +30,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,7 +47,7 @@ import org.springframework.web.bind.annotation.RestController;
                 "app.security.allowed-origins=http://localhost:3000"
         })
 @Import({SecurityConfigTest.PingController.class, SecurityConfig.class, JwtProvider.class, ClockConfig.class,
-        RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
+        RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class, TokenCookieProvider.class})
 class SecurityConfigTest {
 
     static final String SECRET = "test-secret-key-must-be-at-least-256-bits-long-0123456789";
@@ -52,18 +58,27 @@ class SecurityConfigTest {
     @Autowired
     JwtProvider jwtProvider;
 
+    @MockitoBean
+    AccessTokenBlacklist accessTokenBlacklist;
+
     // --- 공개 경로 ---
 
     @Test
-    void auth_경로는_토큰_없이_접근할_수_있다() throws Exception {
-        mockMvc.perform(get("/auth/ping"))
+    void 공개_경로는_토큰_없이_접근할_수_있다() throws Exception {
+        mockMvc.perform(get("/api/v1/students/login"))
                 .andExpect(status().isOk());
     }
 
     @Test
-    void auth_경로는_잘못된_토큰이_있어도_접근할_수_있다() throws Exception {
-        mockMvc.perform(get("/auth/ping").header(HttpHeaders.AUTHORIZATION, bearer("not-a-jwt")))
+    void 공개_경로는_잘못된_토큰이_있어도_접근할_수_있다() throws Exception {
+        mockMvc.perform(get("/api/v1/students/login").header(HttpHeaders.AUTHORIZATION, bearer("not-a-jwt")))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void 로그아웃은_인증이_필요하다() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/logout"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -82,7 +97,14 @@ class SecurityConfigTest {
     }
 
     @Test
-    void 만료된_토큰이면_401_EXPIRED_TOKEN() throws Exception {
+    void 로그아웃이_아닌_경로의_401에는_쿠키_삭제_헤더가_없다() throws Exception {
+        mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer("not-a-jwt")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 만료된_토큰이면_401_TOKEN_EXPIRED() throws Exception {
         JwtProvider past = new JwtProvider(
                 new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
                 Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
@@ -90,7 +112,7 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(expired)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("EXPIRED_TOKEN"));
+                .andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
     }
 
     @Test
@@ -118,6 +140,44 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
     }
 
+    // --- 블랙리스트 (로그아웃된 액세스 토큰) ---
+
+    @Test
+    void 블랙리스트에_오른_토큰이면_401_INVALID_TOKEN() throws Exception {
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String jti = jwtProvider.parseAccessTokenClaims(token).tokenId();
+        given(accessTokenBlacklist.contains(jti)).willReturn(true);
+
+        mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(token)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+    }
+
+    @Test
+    void 블랙리스트에_없는_토큰은_통과한다() throws Exception {
+        mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
+                .andExpect(status().isOk());
+
+        verify(accessTokenBlacklist).contains(any());
+    }
+
+    @Test
+    void Redis_장애로_블랙리스트를_확인할_수_없으면_요청을_막고_500_INTERNAL_SERVER_ERROR() throws Exception {
+        given(accessTokenBlacklist.contains(any())).willThrow(new RedisConnectionFailureException("down"));
+
+        mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"));
+    }
+
+    @Test
+    void 토큰이_없거나_검증에_실패한_요청은_블랙리스트를_조회하지_않는다() throws Exception {
+        mockMvc.perform(get("/api/ping"));
+        mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer("not-a-jwt")));
+
+        verify(accessTokenBlacklist, never()).contains(any());
+    }
+
     // --- 역할별 인가 ---
 
     @Test
@@ -127,34 +187,34 @@ class SecurityConfigTest {
     }
 
     @Test
-    void 학생은_teacher_경로에_접근하면_403_ACCESS_DENIED() throws Exception {
-        mockMvc.perform(get("/teacher/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
+    void 학생은_teacher_경로에_접근하면_403_FORBIDDEN() throws Exception {
+        mockMvc.perform(get("/api/v1/teachers/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
     @Test
     void 교직원은_teacher_경로에_접근할_수_있다() throws Exception {
-        mockMvc.perform(get("/teacher/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.TEACHER)))
+        mockMvc.perform(get("/api/v1/teachers/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.TEACHER)))
                 .andExpect(status().isOk());
     }
 
     @Test
     void 어드민은_teacher_경로에_접근할_수_있다() throws Exception {
-        mockMvc.perform(get("/teacher/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.ADMIN)))
+        mockMvc.perform(get("/api/v1/teachers/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.ADMIN)))
                 .andExpect(status().isOk());
     }
 
     @Test
-    void 교직원은_admin_경로에_접근하면_403_ACCESS_DENIED() throws Exception {
-        mockMvc.perform(get("/admin/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.TEACHER)))
+    void 교직원은_admin_경로에_접근하면_403_FORBIDDEN() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.TEACHER)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
     @Test
     void 어드민은_admin_경로에_접근할_수_있다() throws Exception {
-        mockMvc.perform(get("/admin/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.ADMIN)))
+        mockMvc.perform(get("/api/v1/admin/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.ADMIN)))
                 .andExpect(status().isOk());
     }
 
@@ -273,8 +333,8 @@ class SecurityConfigTest {
     }
 
     @Test
-    void 허용되지_않은_origin의_auth_경로_POST도_403으로_거부된다() throws Exception {
-        mockMvc.perform(post("/auth/ping").header(HttpHeaders.ORIGIN, "http://evil.example"))
+    void 허용되지_않은_origin의_공개_경로_POST도_403으로_거부된다() throws Exception {
+        mockMvc.perform(post("/api/v1/students/login").header(HttpHeaders.ORIGIN, "http://evil.example"))
                 .andExpect(status().isForbidden());
     }
 
@@ -312,12 +372,12 @@ class SecurityConfigTest {
     @RestController
     static class PingController {
 
-        @GetMapping({"/auth/ping", "/api/ping", "/teacher/ping", "/admin/ping", "/v3/api-docs/ping"})
+        @GetMapping({"/api/v1/students/login", "/api/ping", "/api/v1/teachers/ping", "/api/v1/admin/ping", "/v3/api-docs/ping"})
         String ping() {
             return "ok";
         }
 
-        @PostMapping({"/auth/ping", "/api/ping"})
+        @PostMapping({"/api/v1/students/login", "/api/v1/auth/logout", "/api/ping"})
         String postPing() {
             return "ok";
         }
