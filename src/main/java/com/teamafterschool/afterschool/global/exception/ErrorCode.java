@@ -3,6 +3,7 @@ package com.teamafterschool.afterschool.global.exception;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 
 @Getter
 @RequiredArgsConstructor
@@ -12,6 +13,9 @@ public enum ErrorCode {
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "잘못된 요청입니다."),
     MISSING_REQUIRED_FIELD(HttpStatus.BAD_REQUEST, "필수 입력 항목이 누락되었습니다."),
     INVALID_FILTER(HttpStatus.BAD_REQUEST, "잘못된 필터 값입니다."),
+    NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 리소스를 찾을 수 없습니다."),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 HTTP 메서드입니다."),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 Content-Type입니다."),
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다."),
 
     // auth
@@ -89,4 +93,17 @@ public enum ErrorCode {
 
     private final HttpStatus status;
     private final String message;
+
+    /**
+     * Spring MVC 예외의 상태 코드에 맞는 ErrorCode.
+     * 대응하는 항목이 없으면 5xx는 INTERNAL_SERVER_ERROR, 그 외는 INVALID_INPUT.
+     */
+    public static ErrorCode from(HttpStatusCode status) {
+        return switch (status.value()) {
+            case 404 -> NOT_FOUND;
+            case 405 -> METHOD_NOT_ALLOWED;
+            case 415 -> UNSUPPORTED_MEDIA_TYPE;
+            default -> status.is5xxServerError() ? INTERNAL_SERVER_ERROR : INVALID_INPUT;
+        };
+    }
 }
