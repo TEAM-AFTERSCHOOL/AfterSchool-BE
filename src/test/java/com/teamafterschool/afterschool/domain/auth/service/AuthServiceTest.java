@@ -16,8 +16,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -29,10 +31,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
@@ -153,21 +158,46 @@ class AuthServiceTest {
     // --- 로그아웃 (학생·교직원·어드민 공통) ---
 
     private static final Instant ACCESS_EXPIRES_AT = Instant.parse("2026-12-18T00:30:00Z");
+    private static final AccessTokenClaims STUDENT_CLAIMS =
+            new AccessTokenClaims(new AuthUser(1L, Role.STUDENT), "jti-1", ACCESS_EXPIRES_AT);
 
     @Test
     void 로그아웃하면_액세스_토큰을_만료_시각까지_블랙리스트에_올린다() {
-        givenAccessToken(1L, Role.STUDENT);
-
-        authService.logout("access", "refresh");
+        authService.logout(STUDENT_CLAIMS, "refresh");
 
         verify(accessTokenBlacklist).add("jti-1", ACCESS_EXPIRES_AT);
     }
 
     @Test
-    void 리프레시_토큰_쿠키가_있으면_저장된_토큰과_같을_때만_삭제한다() {
-        givenAccessToken(1L, Role.STUDENT);
+    void 필터가_검증한_내용을_그대로_쓰고_토큰을_다시_파싱하지_않는다() {
+        authService.logout(STUDENT_CLAIMS, "refresh");
 
-        authService.logout("access", "refresh");
+        verifyNoInteractions(jwtProvider);
+    }
+
+    @Test
+    void 리프레시_토큰을_먼저_지운_뒤_블랙리스트에_올린다() {
+        authService.logout(STUDENT_CLAIMS, "refresh");
+
+        InOrder inOrder = inOrder(refreshTokenRepository, accessTokenBlacklist);
+        inOrder.verify(refreshTokenRepository).deleteIfMatches(Role.STUDENT, 1L, "refresh");
+        inOrder.verify(accessTokenBlacklist).add("jti-1", ACCESS_EXPIRES_AT);
+    }
+
+    @Test
+    void 리프레시_토큰_삭제가_실패하면_블랙리스트에_올리지_않아_로그아웃을_재시도할_수_있다() {
+        willThrow(new RedisConnectionFailureException("down"))
+                .given(refreshTokenRepository).deleteIfMatches(Role.STUDENT, 1L, "refresh");
+
+        assertThatThrownBy(() -> authService.logout(STUDENT_CLAIMS, "refresh"))
+                .isInstanceOf(RedisConnectionFailureException.class);
+
+        verify(accessTokenBlacklist, never()).add(any(), any());
+    }
+
+    @Test
+    void 리프레시_토큰_쿠키가_있으면_저장된_토큰과_같을_때만_삭제한다() {
+        authService.logout(STUDENT_CLAIMS, "refresh");
 
         verify(refreshTokenRepository).deleteIfMatches(Role.STUDENT, 1L, "refresh");
         verify(refreshTokenRepository, never()).delete(any(), any());
@@ -175,9 +205,7 @@ class AuthServiceTest {
 
     @Test
     void 리프레시_토큰_쿠키가_없으면_사용자의_리프레시_토큰을_삭제한다() {
-        givenAccessToken(1L, Role.STUDENT);
-
-        authService.logout("access", null);
+        authService.logout(STUDENT_CLAIMS, null);
 
         verify(refreshTokenRepository).delete(Role.STUDENT, 1L);
         verify(refreshTokenRepository, never()).deleteIfMatches(any(), any(), any());
@@ -185,17 +213,12 @@ class AuthServiceTest {
 
     @Test
     void 교직원도_같은_방식으로_로그아웃되며_교직원_키의_토큰을_지운다() {
-        givenAccessToken(7L, Role.TEACHER);
+        AccessTokenClaims teacher = new AccessTokenClaims(new AuthUser(7L, Role.TEACHER), "jti-7", ACCESS_EXPIRES_AT);
 
-        authService.logout("access", "refresh");
+        authService.logout(teacher, "refresh");
 
-        verify(accessTokenBlacklist).add("jti-1", ACCESS_EXPIRES_AT);
+        verify(accessTokenBlacklist).add("jti-7", ACCESS_EXPIRES_AT);
         verify(refreshTokenRepository).deleteIfMatches(Role.TEACHER, 7L, "refresh");
-    }
-
-    private void givenAccessToken(Long userId, Role role) {
-        given(jwtProvider.parseAccessTokenClaims("access"))
-                .willReturn(new AccessTokenClaims(new AuthUser(userId, role), "jti-1", ACCESS_EXPIRES_AT));
     }
 
     private void assertInvalidCredentials(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {

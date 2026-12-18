@@ -60,6 +60,7 @@ public class JwtProvider {
                 .subject(String.valueOf(userId))
                 .claim(CLAIM_ROLE, role.name())
                 .claim(CLAIM_TYPE, TYPE_REFRESH)
+                .id(UUID.randomUUID().toString())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(properties.refreshTokenValidity())))
                 .signWith(key)

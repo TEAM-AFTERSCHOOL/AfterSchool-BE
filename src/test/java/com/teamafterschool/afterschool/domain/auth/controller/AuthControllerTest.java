@@ -13,6 +13,7 @@ import com.teamafterschool.afterschool.global.security.handler.RestAccessDeniedH
 import com.teamafterschool.afterschool.global.security.handler.RestAuthenticationEntryPoint;
 import com.teamafterschool.afterschool.domain.user.entity.Role;
 import com.teamafterschool.afterschool.global.security.AccessTokenBlacklist;
+import com.teamafterschool.afterschool.global.security.jwt.AccessTokenClaims;
 import com.teamafterschool.afterschool.global.security.jwt.JwtProperties;
 import com.teamafterschool.afterschool.global.security.jwt.JwtProvider;
 import jakarta.servlet.http.Cookie;
@@ -21,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +36,9 @@ import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.ResultActions;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -177,7 +181,10 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().json("{\"success\":true,\"data\":null,\"error\":null}", JsonCompareMode.STRICT));
 
-        verify(authService).logout(access, "refresh");
+        ArgumentCaptor<AccessTokenClaims> claims = ArgumentCaptor.forClass(AccessTokenClaims.class);
+        verify(authService).logout(claims.capture(), eq("refresh"));
+        assertThat(claims.getValue().authUser().userId()).isEqualTo(1L);
+        assertThat(claims.getValue().tokenId()).isEqualTo(jwtProvider.parseAccessTokenClaims(access).tokenId());
     }
 
     @Test
@@ -197,7 +204,7 @@ class AuthControllerTest {
         mockMvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + access))
                 .andExpect(status().isOk());
 
-        verify(authService).logout(access, null);
+        verify(authService).logout(any(AccessTokenClaims.class), isNull());
     }
 
     @Test
@@ -213,7 +220,7 @@ class AuthControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
 
-        verify(authService, never()).logout(anyString(), any());
+        verify(authService, never()).logout(any(), any());
     }
 
     @Test
@@ -226,7 +233,7 @@ class AuthControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
 
-        verify(authService, never()).logout(anyString(), any());
+        verify(authService, never()).logout(any(), any());
     }
 
     @Test

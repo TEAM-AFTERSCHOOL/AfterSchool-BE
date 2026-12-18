@@ -124,6 +124,16 @@ class JwtProviderTest {
     }
 
     @Test
+    void 같은_사용자가_같은_시각에_로그인해도_리프레시_토큰이_다르다() {
+        // iat/exp는 초 단위라 jti가 없으면 1초 안의 두 로그인이 같은 토큰을 받아,
+        // 한쪽 로그아웃의 "값이 같을 때만 삭제"가 다른 쪽 세션까지 지운다.
+        String first = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+        String second = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+
+        assertThat(first).isNotEqualTo(second);
+    }
+
+    @Test
     void 같은_ID와_시각이어도_역할이_다르면_리프레시_토큰이_다르다() {
         String studentToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
         String teacherToken = jwtProvider.createRefreshToken(1L, Role.TEACHER);

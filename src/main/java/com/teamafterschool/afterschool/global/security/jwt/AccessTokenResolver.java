@@ -7,7 +7,6 @@ import org.springframework.http.HttpHeaders;
 
 /**
  * 요청에서 액세스 토큰을 꺼낸다. access_token 쿠키를 우선 읽고, 없으면 Authorization 헤더의 Bearer 토큰을 읽는다. (D-005)
- * 인증 필터와 로그아웃이 같은 토큰을 보도록 한 곳에 둔다.
  */
 public final class AccessTokenResolver {
 

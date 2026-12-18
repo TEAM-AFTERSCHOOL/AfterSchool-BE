@@ -6,12 +6,12 @@ import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.service.AuthService;
 import com.teamafterschool.afterschool.global.common.ApiResponse;
 import com.teamafterschool.afterschool.global.security.TokenCookieProvider;
-import com.teamafterschool.afterschool.global.security.jwt.AccessTokenResolver;
-import jakarta.servlet.http.HttpServletRequest;
+import com.teamafterschool.afterschool.global.security.jwt.AccessTokenClaims;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.CurrentSecurityContext;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -37,11 +37,12 @@ public class AuthController {
     }
 
     // 학생·교직원·어드민 공통. 토큰이 잘못되어 401이 나는 경우의 쿠키 삭제는 RestAuthenticationEntryPoint가 맡는다.
+    // 액세스 토큰은 다시 파싱하지 않고 인증 필터가 검증해 credentials에 담은 내용을 그대로 쓴다.
     @PostMapping("/auth/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            HttpServletRequest request,
+            @CurrentSecurityContext(expression = "authentication.credentials") AccessTokenClaims claims,
             @CookieValue(name = TokenCookieProvider.REFRESH_TOKEN, required = false) String refreshToken) {
-        authService.logout(AccessTokenResolver.resolve(request), refreshToken);
+        authService.logout(claims, refreshToken);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireAccessToken().toString())
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireRefreshToken().toString())

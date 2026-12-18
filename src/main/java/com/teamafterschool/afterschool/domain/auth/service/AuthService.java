@@ -68,21 +68,20 @@ public class AuthService {
     }
 
     /**
-     * 학생·교직원·어드민 공통 로그아웃. 액세스 토큰은 인증 필터에서 이미 검증됐다.
-     * 액세스 토큰은 만료 전까지 블랙리스트로 막고, 리프레시 토큰은 Redis에서 지운다.
+     * 학생·교직원·어드민 공통 로그아웃. claims는 인증 필터가 검증한 액세스 토큰 내용이다.
+     * 리프레시 토큰을 먼저 지우고 액세스 토큰을 블랙리스트에 올린다.
+     * 순서가 반대면 블랙리스트 저장 후 리프레시 삭제가 실패했을 때, 같은 토큰은 이미 막혀 로그아웃을 재시도할 수 없다.
      * 리프레시 토큰 쿠키가 있으면 저장된 값과 같을 때만 지워 다른 기기의 세션을 건드리지 않는다.
      * 쿠키가 없는 클라이언트(Swagger 등)는 비교할 값이 없으므로 사용자의 리프레시 토큰을 지운다.
      */
-    public void logout(String accessToken, String refreshToken) {
-        AccessTokenClaims claims = jwtProvider.parseAccessTokenClaims(accessToken);
-        accessTokenBlacklist.add(claims.tokenId(), claims.expiresAt());
-
+    public void logout(AccessTokenClaims claims, String refreshToken) {
         AuthUser user = claims.authUser();
         if (refreshToken == null || refreshToken.isBlank()) {
             refreshTokenRepository.delete(user.role(), user.userId());
         } else {
             refreshTokenRepository.deleteIfMatches(user.role(), user.userId(), refreshToken);
         }
+        accessTokenBlacklist.add(claims.tokenId(), claims.expiresAt());
     }
 
     private LoginResult issueTokens(Long userId, Role role, boolean initialSetupRequired) {

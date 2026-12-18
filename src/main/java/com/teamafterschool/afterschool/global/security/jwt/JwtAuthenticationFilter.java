@@ -24,6 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
  * 토큰이 잘못되거나 로그아웃되어 블랙리스트에 있으면 인증 없이 다음 필터로 넘기고,
  * 실패 원인은 요청 속성에 남겨 EntryPoint가 응답 코드를 고르게 한다.
  * 블랙리스트를 확인할 수 없으면(Redis 장애) 로그아웃된 토큰이 통과하지 않도록 500으로 요청을 막는다.
+ * 검증한 토큰 내용(AccessTokenClaims)은 credentials에 담아, 로그아웃이 토큰을 다시 파싱하지 않고 그대로 쓰게 한다.
+ * (다시 파싱하면 그 사이 만료되어 예외가 날 수 있다.)
  * 서블릿 필터로 중복 등록되지 않도록 빈이 아니라 SecurityConfig에서 직접 생성한다.
  */
 @Slf4j
@@ -64,7 +66,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         AuthUser authUser = claims.authUser();
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(
-                UsernamePasswordAuthenticationToken.authenticated(authUser, null, authUser.authorities()));
+                UsernamePasswordAuthenticationToken.authenticated(authUser, claims, authUser.authorities()));
         SecurityContextHolder.setContext(context);
     }
 }
