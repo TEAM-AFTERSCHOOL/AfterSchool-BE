@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** app.security.swagger-enabled=true (dev 프로필) 일 때 Swagger 경로가 열리는지 확인한다. */
@@ -24,11 +25,14 @@ import org.springframework.test.web.servlet.MockMvc;
                 "app.security.allowed-origins=http://localhost:3000"
         })
 @Import({SecurityConfigTest.PingController.class, SecurityConfig.class, JwtProvider.class, ClockConfig.class,
-        RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
+        RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class, TokenCookieProvider.class})
 class SwaggerAccessTest {
 
     @Autowired
     MockMvc mockMvc;
+
+    @MockitoBean
+    AccessTokenBlacklist accessTokenBlacklist;
 
     @Test
     void swagger가_켜져_있으면_api_docs는_토큰_없이_접근할_수_있다() throws Exception {

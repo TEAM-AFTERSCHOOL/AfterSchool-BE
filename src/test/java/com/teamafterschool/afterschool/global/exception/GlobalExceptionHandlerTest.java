@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.teamafterschool.afterschool.global.common.ApiResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -42,7 +43,7 @@ class GlobalExceptionHandlerTest {
     void 응답_상태는_ErrorCode에_정의된_상태를_따른다() throws Exception {
         mockMvc.perform(get("/test/access-denied"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.code").value("ACCESS_DENIED"));
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
     @Test
@@ -63,15 +64,34 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void Valid_검증에_실패하면_400_INVALID_INPUT과_실패한_필드를_안내한다() throws Exception {
+    void 필수값이_비어_있으면_400_MISSING_REQUIRED_FIELD와_실패한_필드를_안내한다() throws Exception {
         mockMvc.perform(post("/test/valid")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\" \"}"))
+                        .content("{\"title\":\" \",\"code\":\"1234\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data").doesNotExist())
-                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.code").value("MISSING_REQUIRED_FIELD"))
                 .andExpect(jsonPath("$.error.message").value(startsWith("title: ")));
+    }
+
+    @Test
+    void 필수값_외의_검증에_실패하면_400_INVALID_INPUT이다() throws Exception {
+        mockMvc.perform(post("/test/valid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"제목\",\"code\":\"12\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.error.message").value(startsWith("code: ")));
+    }
+
+    @Test
+    void 필수값_누락과_다른_검증_실패가_섞이면_400_INVALID_INPUT이다() throws Exception {
+        mockMvc.perform(post("/test/valid")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\" \",\"code\":\"12\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
     }
 
     @Test
@@ -147,7 +167,7 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/test/access-denied")
         ApiResponse<Void> accessDenied() {
-            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+            throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
         @GetMapping("/test/internal-error")
@@ -176,6 +196,6 @@ class GlobalExceptionHandlerTest {
         }
     }
 
-    record ValidRequest(@NotBlank String title) {
+    record ValidRequest(@NotBlank String title, @Size(min = 4) String code) {
     }
 }

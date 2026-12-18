@@ -20,6 +20,6 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response,
                        AccessDeniedException accessDeniedException) throws IOException {
-        ErrorResponseWriter.write(response, jsonMapper, ErrorCode.ACCESS_DENIED);
+        ErrorResponseWriter.write(response, jsonMapper, ErrorCode.FORBIDDEN);
     }
 }

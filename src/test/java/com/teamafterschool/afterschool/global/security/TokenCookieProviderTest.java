@@ -41,7 +41,7 @@ class TokenCookieProviderTest {
         assertThat(cookie.isHttpOnly()).isTrue();
         assertThat(cookie.isSecure()).isTrue();
         assertThat(cookie.getSameSite()).isEqualTo("None");
-        assertThat(cookie.getPath()).isEqualTo("/auth");
+        assertThat(cookie.getPath()).isEqualTo("/api/v1/auth");
         assertThat(cookie.getMaxAge()).isEqualTo(Duration.ofDays(14));
     }
 
@@ -74,6 +74,29 @@ class TokenCookieProviderTest {
         assertThat(cookie.isSecure()).isTrue();
         assertThat(cookie.getSameSite()).isEqualTo("None");
         assertThat(cookie.getDomain()).isNull();
+    }
+
+    @Test
+    void 쿠키_삭제용_쿠키는_값이_비어_있고_Max_Age가_0이며_발급할_때와_같은_속성을_가진다() {
+        TokenCookieProvider provider = provider(new AppSecurityProperties.Cookie(true, "None", "afterschool.kr"));
+
+        ResponseCookie access = provider.expireAccessToken();
+        ResponseCookie refresh = provider.expireRefreshToken();
+
+        assertExpiredLike(access, provider.accessToken("access"));
+        assertExpiredLike(refresh, provider.refreshToken("refresh"));
+    }
+
+    // 브라우저는 이름, Path, Domain이 같아야 같은 쿠키로 보고 덮어쓴다.
+    private static void assertExpiredLike(ResponseCookie expired, ResponseCookie issued) {
+        assertThat(expired.getName()).isEqualTo(issued.getName());
+        assertThat(expired.getValue()).isEmpty();
+        assertThat(expired.getMaxAge()).isEqualTo(Duration.ZERO);
+        assertThat(expired.getPath()).isEqualTo(issued.getPath());
+        assertThat(expired.getDomain()).isEqualTo(issued.getDomain());
+        assertThat(expired.isHttpOnly()).isEqualTo(issued.isHttpOnly());
+        assertThat(expired.isSecure()).isEqualTo(issued.isSecure());
+        assertThat(expired.getSameSite()).isEqualTo(issued.getSameSite());
     }
 
     private static TokenCookieProvider provider(AppSecurityProperties.Cookie cookie) {
