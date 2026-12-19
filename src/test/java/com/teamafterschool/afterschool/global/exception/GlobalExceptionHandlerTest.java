@@ -12,8 +12,13 @@ import com.teamafterschool.afterschool.global.common.ApiResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +27,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 
 class GlobalExceptionHandlerTest {
 
@@ -152,6 +161,55 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void 처리하지_않은_예외는_500_INTERNAL_SERVER_ERROR이고_예외_메시지를_노출하지_않는다() throws Exception {
+        mockMvc.perform(get("/test/unexpected"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_SERVER_ERROR"))
+                .andExpect(jsonPath("$.error.message").value(ErrorCode.INTERNAL_SERVER_ERROR.getMessage()));
+    }
+
+    // 폴백 핸들러의 ErrorResponse 분기: HTTP 상태는 예외의 상태를 유지하고, error.code는 ErrorCode.from으로 변환한다.
+    // 401/403/404/405/415는 개별 ErrorCode, 그 외 4xx는 INVALID_INPUT, 5xx는 INTERNAL_SERVER_ERROR.
+    @ParameterizedTest(name = "{0} -> {1} {2}")
+    @CsvSource({
+            "status-404,          404, NOT_FOUND",
+            "status-405,          405, METHOD_NOT_ALLOWED",
+            "status-415,          415, UNSUPPORTED_MEDIA_TYPE",
+            "status-409,          409, INVALID_INPUT",
+            "status-401,          401, AUTHENTICATION_REQUIRED",
+            "status-403,          403, FORBIDDEN",
+            "status-503,          503, INTERNAL_SERVER_ERROR",
+            "not-acceptable,      406, INVALID_INPUT",
+            "max-upload-size,     413, INVALID_INPUT",
+            "async-timeout,       503, INTERNAL_SERVER_ERROR"
+    })
+    void 목록에_없는_Spring_예외는_상태_코드를_유지하고_ErrorCode로_변환된다(
+            String type, int expectedStatus, String expectedCode) throws Exception {
+        mockMvc.perform(get("/test/error-response/{type}", type))
+                .andExpect(status().is(expectedStatus))
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.error.code").value(expectedCode))
+                .andExpect(jsonPath("$.error.message").value(ErrorCode.valueOf(expectedCode).getMessage()));
+    }
+
+    @Test
+    void 목록에_없는_Spring_예외의_응답_헤더를_유지한다() throws Exception {
+        // HttpMediaTypeNotAcceptableException은 지원하는 미디어 타입을 Accept 헤더로 알려준다.
+        mockMvc.perform(get("/test/error-response/{type}", "not-acceptable"))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(header().string("Accept", MediaType.APPLICATION_JSON_VALUE));
+    }
+
+    @Test
+    void Spring_Security_예외는_처리하지_않고_다시_던진다() {
+        assertThatThrownBy(() -> mockMvc.perform(get("/test/security-denied")))
+                .hasCauseInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
     void ErrorCode_없이_비즈니스_예외를_만들_수_없다() {
         assertThatThrownBy(() -> new BusinessException(null))
                 .isInstanceOf(NullPointerException.class);
@@ -173,6 +231,34 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/internal-error")
         ApiResponse<Void> internalError() {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+        }
+
+        @GetMapping("/test/unexpected")
+        ApiResponse<Void> unexpected() {
+            throw new IllegalStateException("내부 상태 노출 금지");
+        }
+
+        // 핸들러 목록에 없고 Spring의 ErrorResponse를 구현한 예외를 던진다.
+        @GetMapping("/test/error-response/{type}")
+        ApiResponse<Void> errorResponse(@PathVariable String type) throws Exception {
+            throw switch (type) {
+                case "status-404" -> new ResponseStatusException(HttpStatus.NOT_FOUND);
+                case "status-405" -> new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED);
+                case "status-415" -> new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+                case "status-409" -> new ResponseStatusException(HttpStatus.CONFLICT);
+                case "status-401" -> new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+                case "status-403" -> new ResponseStatusException(HttpStatus.FORBIDDEN);
+                case "status-503" -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                case "not-acceptable" -> new HttpMediaTypeNotAcceptableException(List.of(MediaType.APPLICATION_JSON));
+                case "max-upload-size" -> new MaxUploadSizeExceededException(1024);
+                case "async-timeout" -> new AsyncRequestTimeoutException();
+                default -> new IllegalArgumentException(type);
+            };
+        }
+
+        @GetMapping("/test/security-denied")
+        ApiResponse<Void> securityDenied() {
+            throw new AccessDeniedException("denied");
         }
 
         @GetMapping("/test/ok")
