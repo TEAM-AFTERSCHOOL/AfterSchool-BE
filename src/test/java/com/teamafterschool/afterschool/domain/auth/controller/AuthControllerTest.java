@@ -218,7 +218,8 @@ class AuthControllerTest {
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)
                 .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, expired))))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("TOKEN_EXPIRED"));
 
         verify(authService, never()).logout(any(), any());
     }
@@ -231,7 +232,8 @@ class AuthControllerTest {
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)
                 .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, access))))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
 
         verify(authService, never()).logout(any(), any());
     }
@@ -241,14 +243,16 @@ class AuthControllerTest {
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)
                 .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, "not-a-jwt"))))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
     }
 
     @Test
     void 토큰_없이_로그아웃하면_401_AUTHENTICATION_REQUIRED이고_쿠키는_삭제한다() throws Exception {
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
     }
 
     private static ResultActions expectTokenCookiesCleared(ResultActions result) throws Exception {

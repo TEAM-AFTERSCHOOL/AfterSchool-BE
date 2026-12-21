@@ -93,7 +93,8 @@ class SecurityConfigTest {
     void 토큰_없이_보호된_경로에_접근하면_401_AUTHENTICATION_REQUIRED() throws Exception {
         mockMvc.perform(get("/api/ping"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
     }
 
     @Test
@@ -112,14 +113,16 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(expired)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("TOKEN_EXPIRED"));
     }
 
     @Test
     void 잘못된_토큰이면_401_INVALID_TOKEN() throws Exception {
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer("not-a-jwt")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
     }
 
     @Test
@@ -128,7 +131,8 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(refresh)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
     }
 
     @Test
@@ -137,7 +141,8 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, token))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
     }
 
     // --- 블랙리스트 (로그아웃된 액세스 토큰) ---
@@ -150,7 +155,8 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
     }
 
     @Test
@@ -167,7 +173,8 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
                 .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_SERVER_ERROR"));
     }
 
     @Test
@@ -190,7 +197,8 @@ class SecurityConfigTest {
     void 학생은_teacher_경로에_접근하면_403_FORBIDDEN() throws Exception {
         mockMvc.perform(get("/api/v1/teachers/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.STUDENT)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
     @Test
@@ -209,7 +217,8 @@ class SecurityConfigTest {
     void 교직원은_admin_경로에_접근하면_403_FORBIDDEN() throws Exception {
         mockMvc.perform(get("/api/v1/admin/ping").header(HttpHeaders.AUTHORIZATION, tokenOf(Role.TEACHER)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
     @Test
@@ -272,7 +281,8 @@ class SecurityConfigTest {
     void 잘못된_access_token_쿠키면_401_INVALID_TOKEN() throws Exception {
         mockMvc.perform(get("/api/ping").cookie(accessCookie("not-a-jwt")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
     }
 
     @Test
@@ -281,14 +291,16 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/api/ping").cookie(accessCookie(refreshToken)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
     }
 
     @Test
     void 비어_있는_access_token_쿠키는_토큰이_없는_것으로_본다() throws Exception {
         mockMvc.perform(get("/api/ping").cookie(accessCookie("")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
     }
 
     // --- CSRF (Origin 검증) ---

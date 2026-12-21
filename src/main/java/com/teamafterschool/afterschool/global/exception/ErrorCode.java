@@ -100,6 +100,8 @@ public enum ErrorCode {
      */
     public static ErrorCode from(HttpStatusCode status) {
         return switch (status.value()) {
+            case 401 -> AUTHENTICATION_REQUIRED;
+            case 403 -> FORBIDDEN;
             case 404 -> NOT_FOUND;
             case 405 -> METHOD_NOT_ALLOWED;
             case 415 -> UNSUPPORTED_MEDIA_TYPE;
