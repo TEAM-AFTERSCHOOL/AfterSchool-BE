@@ -1,10 +1,14 @@
 package com.teamafterschool.afterschool.global.exception;
 
+import com.teamafterschool.afterschool.domain.auth.exception.TokenReissueException;
 import com.teamafterschool.afterschool.global.common.ApiResponse;
+import com.teamafterschool.afterschool.global.security.TokenCookieProvider;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -22,7 +26,10 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
 @RestControllerAdvice
+@RequiredArgsConstructor
 public class GlobalExceptionHandler {
+
+    private final TokenCookieProvider tokenCookieProvider;
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusinessException(BusinessException e) {
@@ -35,6 +42,19 @@ public class GlobalExceptionHandler {
         }
 
         return ResponseEntity.status(errorCode.getStatus())
+                .body(ApiResponse.fail(errorCode));
+    }
+
+    // 토큰 재발급에 실패해 다시 로그인해야 하는 경우. 토큰 쿠키를 지운다. HttpOnly 쿠키라 프론트가 직접 지울 수 없다.
+    // BusinessException의 하위 클래스라 위 핸들러보다 이 핸들러가 먼저 적용된다.
+    @ExceptionHandler(TokenReissueException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTokenReissueException(TokenReissueException e) {
+        ErrorCode errorCode = e.getErrorCode();
+        log.warn("TokenReissueException: {}", errorCode.name());
+
+        return ResponseEntity.status(errorCode.getStatus())
+                .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireAccessToken().toString())
+                .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireRefreshToken().toString())
                 .body(ApiResponse.fail(errorCode));
     }
 

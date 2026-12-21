@@ -82,6 +82,22 @@ class SecurityConfigTest {
     }
 
     @Test
+    void 토큰_재발급은_액세스_토큰_없이_접근할_수_있다() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/reissue"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 토큰_재발급은_만료된_액세스_토큰_쿠키가_있어도_접근할_수_있다() throws Exception {
+        JwtProvider past = new JwtProvider(
+                new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
+                Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
+
+        mockMvc.perform(post("/api/v1/auth/reissue").cookie(accessCookie(past.createAccessToken(1L, Role.STUDENT))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void swagger가_꺼져_있으면_api_docs는_인증이_필요하다() throws Exception {
         mockMvc.perform(get("/v3/api-docs/ping"))
                 .andExpect(status().isUnauthorized());
@@ -350,6 +366,14 @@ class SecurityConfigTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void 허용되지_않은_origin의_토큰_재발급은_403으로_거부된다() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/reissue")
+                        .header(HttpHeaders.ORIGIN, "http://evil.example")
+                        .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "refresh")))
+                .andExpect(status().isForbidden());
+    }
+
     // --- CORS ---
 
     @Test
@@ -389,7 +413,7 @@ class SecurityConfigTest {
             return "ok";
         }
 
-        @PostMapping({"/api/v1/students/login", "/api/v1/auth/logout", "/api/ping"})
+        @PostMapping({"/api/v1/students/login", "/api/v1/auth/logout", "/api/v1/auth/reissue", "/api/ping"})
         String postPing() {
             return "ok";
         }

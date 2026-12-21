@@ -4,18 +4,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.teamafterschool.afterschool.domain.auth.exception.TokenReissueException;
 import com.teamafterschool.afterschool.global.common.ApiResponse;
+import com.teamafterschool.afterschool.global.security.AppSecurityProperties;
+import com.teamafterschool.afterschool.global.security.TokenCookieProvider;
+import com.teamafterschool.afterschool.global.security.jwt.JwtProperties;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
@@ -35,7 +42,9 @@ import org.springframework.web.server.ResponseStatusException;
 class GlobalExceptionHandlerTest {
 
     private final MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new TestController())
-            .setControllerAdvice(new GlobalExceptionHandler())
+            .setControllerAdvice(new GlobalExceptionHandler(new TokenCookieProvider(
+                    new AppSecurityProperties(false, List.of(), null),
+                    new JwtProperties("secret", Duration.ofMinutes(30), Duration.ofDays(14)))))
             .build();
 
     @Test
@@ -46,6 +55,27 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.data").doesNotExist())
                 .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.error.message").value(ErrorCode.INVALID_INPUT.getMessage()));
+    }
+
+    @Test
+    void 비즈니스_예외에는_쿠키_삭제_헤더가_없다() throws Exception {
+        mockMvc.perform(get("/test/invalid-input"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 토큰_재발급_예외는_ErrorCode의_상태로_응답하고_토큰_쿠키를_삭제한다() throws Exception {
+        mockMvc.perform(get("/test/token-reissue"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"))
+                .andExpect(cookie().value(TokenCookieProvider.ACCESS_TOKEN, ""))
+                .andExpect(cookie().maxAge(TokenCookieProvider.ACCESS_TOKEN, 0))
+                .andExpect(cookie().path(TokenCookieProvider.ACCESS_TOKEN, "/"))
+                .andExpect(cookie().value(TokenCookieProvider.REFRESH_TOKEN, ""))
+                .andExpect(cookie().maxAge(TokenCookieProvider.REFRESH_TOKEN, 0))
+                .andExpect(cookie().path(TokenCookieProvider.REFRESH_TOKEN, "/api/v1/auth"));
     }
 
     @Test
@@ -221,6 +251,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/invalid-input")
         ApiResponse<Void> invalidInput() {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+
+        @GetMapping("/test/token-reissue")
+        ApiResponse<Void> tokenReissue() {
+            throw new TokenReissueException(ErrorCode.INVALID_TOKEN);
         }
 
         @GetMapping("/test/access-denied")
