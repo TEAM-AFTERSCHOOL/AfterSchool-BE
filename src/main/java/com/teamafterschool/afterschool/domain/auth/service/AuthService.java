@@ -2,7 +2,6 @@ package com.teamafterschool.afterschool.domain.auth.service;
 
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResult;
 import com.teamafterschool.afterschool.domain.auth.dto.ReissueResult;
-import com.teamafterschool.afterschool.domain.auth.exception.TokenReissueException;
 import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.repository.RefreshTokenRepository;
 import com.teamafterschool.afterschool.domain.user.entity.Role;
@@ -91,24 +90,24 @@ public class AuthService {
      * 학생·교직원·어드민 공통 토큰 재발급. 리프레시 토큰도 새로 발급해 저장된 토큰을 교체한다(로테이션).
      * 세션은 사용자당 1개이므로, 저장된 토큰과 다르면(다른 기기에서 다시 로그인, 로그아웃, 이미 교체된 토큰)
      * 요청한 쪽만 다시 로그인하게 하고 저장된 세션은 건드리지 않는다.
-     * 재로그인이 필요한 실패는 TokenReissueException으로 던져 컨트롤러가 토큰 쿠키를 지우게 한다.
-     * Redis 장애는 재로그인할 상황이 아니므로 그대로 전파해 500으로 응답한다.
+     * 실패해도 토큰 쿠키는 지우지 않는다. 실패 응답이 같은 브라우저의 새 로그인 응답보다 늦게 적용되면 새 로그인 쿠키를 지우기 때문이다.
+     * Redis 장애는 그대로 전파해 500으로 응답한다.
      */
     public ReissueResult reissue(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
-            throw new TokenReissueException(ErrorCode.AUTHENTICATION_REQUIRED);
+            throw new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED);
         }
         AuthUser user;
         try {
             user = jwtProvider.parseRefreshToken(refreshToken);
         } catch (JwtAuthenticationException e) {
-            throw new TokenReissueException(e.getErrorCode());
+            throw new BusinessException(e.getErrorCode());
         }
 
         String newAccessToken = jwtProvider.createAccessToken(user.userId(), user.role());
         String newRefreshToken = jwtProvider.createRefreshToken(user.userId(), user.role());
         if (!refreshTokenRepository.replaceIfMatches(user.role(), user.userId(), refreshToken, newRefreshToken)) {
-            throw new TokenReissueException(ErrorCode.INVALID_TOKEN);
+            throw new BusinessException(ErrorCode.INVALID_TOKEN);
         }
         return new ReissueResult(newAccessToken, newRefreshToken);
     }

@@ -2,7 +2,6 @@ package com.teamafterschool.afterschool.domain.auth.service;
 
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResult;
 import com.teamafterschool.afterschool.domain.auth.dto.ReissueResult;
-import com.teamafterschool.afterschool.domain.auth.exception.TokenReissueException;
 import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.repository.RefreshTokenRepository;
 import com.teamafterschool.afterschool.domain.user.entity.Role;
@@ -291,9 +290,8 @@ class AuthServiceTest {
         verify(refreshTokenRepository, never()).deleteIfMatches(any(), any(), any());
     }
 
-    // Redis 장애는 재로그인이 필요한 상황이 아니므로 TokenReissueException(쿠키 삭제)으로 바꾸지 않는다.
     @Test
-    void Redis_장애는_그대로_전파되어_쿠키를_지우지_않는다() {
+    void Redis_장애는_그대로_전파된다() {
         given(jwtProvider.parseRefreshToken("old-refresh")).willReturn(new AuthUser(1L, Role.STUDENT));
         given(refreshTokenRepository.replaceIfMatches(any(), anyLong(), anyString(), any()))
                 .willThrow(new RedisConnectionFailureException("down"));
@@ -305,8 +303,8 @@ class AuthServiceTest {
     private static void assertReissueFails(org.assertj.core.api.ThrowableAssert.ThrowingCallable call,
                                            ErrorCode errorCode) {
         assertThatThrownBy(call)
-                .isInstanceOf(TokenReissueException.class)
-                .extracting(e -> ((TokenReissueException) e).getErrorCode())
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(errorCode);
     }
 

@@ -2,7 +2,6 @@ package com.teamafterschool.afterschool.domain.auth.controller;
 
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResult;
 import com.teamafterschool.afterschool.domain.auth.dto.ReissueResult;
-import com.teamafterschool.afterschool.domain.auth.exception.TokenReissueException;
 import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.service.AuthService;
 import com.teamafterschool.afterschool.global.config.ClockConfig;
@@ -289,9 +288,9 @@ class AuthControllerTest {
     @Test
     void 리프레시_토큰_쿠키가_없으면_null로_서비스를_호출한다() throws Exception {
         given(authService.reissue(isNull()))
-                .willThrow(new TokenReissueException(ErrorCode.AUTHENTICATION_REQUIRED));
+                .willThrow(new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED));
 
-        expectTokenCookiesCleared(mockMvc.perform(post(REISSUE)))
+        mockMvc.perform(post(REISSUE))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
@@ -299,15 +298,18 @@ class AuthControllerTest {
 
     @ParameterizedTest
     @EnumSource(value = ErrorCode.class, names = {"AUTHENTICATION_REQUIRED", "TOKEN_EXPIRED", "INVALID_TOKEN"})
-    void 재발급에_실패하면_401과_에러코드를_내려주고_토큰_쿠키를_삭제한다(ErrorCode errorCode) throws Exception {
-        given(authService.reissue(any())).willThrow(new TokenReissueException(errorCode));
+    // 리뷰 지적 2: 실패 응답이 같은 브라우저의 새 로그인 응답보다 늦게 적용되면 새 로그인 쿠키를 지울 수 있으므로
+    // 재발급 실패에서는 쿠키를 지우지 않는다. 남은 쿠키는 다시 보내도 401이 될 뿐이고, 다음 로그인이 덮어쓴다.
+    void 재발급에_실패하면_401과_에러코드를_내려주고_쿠키는_건드리지_않는다(ErrorCode errorCode) throws Exception {
+        given(authService.reissue(any())).willThrow(new BusinessException(errorCode));
 
-        expectTokenCookiesCleared(mockMvc.perform(post(REISSUE)
-                .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh"))))
+        mockMvc.perform(post(REISSUE)
+                        .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh")))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data").doesNotExist())
-                .andExpect(jsonPath("$.error.code").value(errorCode.name()));
+                .andExpect(jsonPath("$.error.code").value(errorCode.name()))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }
 
     @Test
@@ -330,18 +332,6 @@ class AuthControllerTest {
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
 
         verify(authService, never()).reissue(any());
-    }
-
-    @Test
-    void 로그인_실패처럼_재발급이_아닌_BusinessException에는_쿠키_삭제_헤더가_없다() throws Exception {
-        given(authService.loginStudent(any(StudentLoginRequest.class)))
-                .willThrow(new BusinessException(ErrorCode.INVALID_CREDENTIALS));
-
-        mockMvc.perform(post("/api/v1/students/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"studentNumber\":\"2202\",\"name\":\"홍길동\",\"password\":\"wrong\"}"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }
 
     private static String expiredAccessToken() {

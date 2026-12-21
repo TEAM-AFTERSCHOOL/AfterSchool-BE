@@ -51,7 +51,7 @@ public class AuthController {
     }
 
     // 학생·교직원·어드민 공통. 액세스 토큰이 만료된 상태에서 부르므로 인증 없이 접근할 수 있고, 리프레시 토큰 쿠키로만 확인한다.
-    // 재발급에 실패해 다시 로그인해야 하면 GlobalExceptionHandler가 토큰 쿠키를 지운다.
+    // 재발급에 실패해도 토큰 쿠키는 지우지 않는다. (AuthService.reissue 참고)
     @PostMapping("/auth/reissue")
     public ResponseEntity<ApiResponse<Void>> reissue(
             @CookieValue(name = TokenCookieProvider.REFRESH_TOKEN, required = false) String refreshToken) {
