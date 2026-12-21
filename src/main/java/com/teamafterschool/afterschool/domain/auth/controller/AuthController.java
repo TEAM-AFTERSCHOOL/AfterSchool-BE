@@ -39,11 +39,11 @@ public class AuthController {
 
     // 학생·교직원·어드민 공통. 토큰이 잘못되어 401이 나는 경우의 쿠키 삭제는 RestAuthenticationEntryPoint가 맡는다.
     // 액세스 토큰은 다시 파싱하지 않고 인증 필터가 검증해 credentials에 담은 내용을 그대로 쓴다.
+    // 세션은 액세스 토큰의 세션 ID로 끝내므로 리프레시 토큰 쿠키는 읽지 않는다.
     @PostMapping("/auth/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CurrentSecurityContext(expression = "authentication.credentials") AccessTokenClaims claims,
-            @CookieValue(name = TokenCookieProvider.REFRESH_TOKEN, required = false) String refreshToken) {
-        authService.logout(claims, refreshToken);
+            @CurrentSecurityContext(expression = "authentication.credentials") AccessTokenClaims claims) {
+        authService.logout(claims);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireAccessToken().toString())
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireRefreshToken().toString())

@@ -23,6 +23,7 @@ public class JwtProvider {
     private static final int MIN_SECRET_BYTES = 32; // HS256 최소 256비트
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_TYPE = "type";
+    private static final String CLAIM_SESSION_ID = "sid";
     private static final String TYPE_ACCESS = "access";
     private static final String TYPE_REFRESH = "refresh";
 
@@ -41,12 +42,13 @@ public class JwtProvider {
                 .build();
     }
 
-    public String createAccessToken(Long userId, Role role) {
+    public String createAccessToken(Long userId, Role role, String sessionId) {
         Instant now = clock.instant();
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim(CLAIM_ROLE, role.name())
                 .claim(CLAIM_TYPE, TYPE_ACCESS)
+                .claim(CLAIM_SESSION_ID, sessionId)
                 .id(UUID.randomUUID().toString())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(properties.accessTokenValidity())))
@@ -54,12 +56,13 @@ public class JwtProvider {
                 .compact();
     }
 
-    public String createRefreshToken(Long userId, Role role) {
+    public String createRefreshToken(Long userId, Role role, String sessionId) {
         Instant now = clock.instant();
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim(CLAIM_ROLE, role.name())
                 .claim(CLAIM_TYPE, TYPE_REFRESH)
+                .claim(CLAIM_SESSION_ID, sessionId)
                 .id(UUID.randomUUID().toString())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(properties.refreshTokenValidity())))
@@ -71,20 +74,30 @@ public class JwtProvider {
         return parseAccessTokenClaims(token).authUser();
     }
 
-    // jti가 없는 액세스 토큰은 로그아웃해도 블랙리스트로 막을 수 없으므로 거부한다.
+    // sid가 없는 액세스 토큰은 로그아웃해도 블랙리스트로 막을 수 없으므로 거부한다.
     public AccessTokenClaims parseAccessTokenClaims(String token) {
         Claims claims = parse(token, TYPE_ACCESS);
-        AuthUser authUser = toAuthUser(claims);
-        String tokenId = claims.getId();
-        if (tokenId == null || tokenId.isBlank()) {
-            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN);
-        }
-        return new AccessTokenClaims(authUser, tokenId, claims.getExpiration().toInstant());
+        return new AccessTokenClaims(toAuthUser(claims), sessionId(claims));
     }
 
     // role이 없는 리프레시 토큰은 어느 계정(학생/교직원)의 것인지 확인할 수 없으므로 거부한다.
-    public AuthUser parseRefreshToken(String token) {
-        return toAuthUser(parse(token, TYPE_REFRESH));
+    // sid가 없으면 재발급한 토큰이 세션을 이어받을 수 없으므로 거부한다.
+    public RefreshTokenClaims parseRefreshToken(String token) {
+        Claims claims = parse(token, TYPE_REFRESH);
+        return new RefreshTokenClaims(toAuthUser(claims), sessionId(claims));
+    }
+
+    private static String sessionId(Claims claims) {
+        String sessionId;
+        try {
+            sessionId = claims.get(CLAIM_SESSION_ID, String.class);
+        } catch (JwtException e) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN, e);
+        }
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new JwtAuthenticationException(ErrorCode.INVALID_TOKEN);
+        }
+        return sessionId;
     }
 
     private static AuthUser toAuthUser(Claims claims) {

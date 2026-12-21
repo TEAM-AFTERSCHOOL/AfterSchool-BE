@@ -93,7 +93,7 @@ class SecurityConfigTest {
                 new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
                 Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
 
-        mockMvc.perform(post("/api/v1/auth/reissue").cookie(accessCookie(past.createAccessToken(1L, Role.STUDENT))))
+        mockMvc.perform(post("/api/v1/auth/reissue").cookie(accessCookie(past.createAccessToken(1L, Role.STUDENT, "sid-1"))))
                 .andExpect(status().isOk());
     }
 
@@ -125,7 +125,7 @@ class SecurityConfigTest {
         JwtProvider past = new JwtProvider(
                 new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
                 Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
-        String expired = past.createAccessToken(1L, Role.STUDENT);
+        String expired = past.createAccessToken(1L, Role.STUDENT, "sid-1");
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(expired)))
                 .andExpect(status().isUnauthorized())
@@ -143,7 +143,7 @@ class SecurityConfigTest {
 
     @Test
     void 리프레시_토큰으로_API를_호출하면_401_INVALID_TOKEN() throws Exception {
-        String refresh = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+        String refresh = jwtProvider.createRefreshToken(1L, Role.STUDENT, "sid-1");
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(refresh)))
                 .andExpect(status().isUnauthorized())
@@ -153,7 +153,7 @@ class SecurityConfigTest {
 
     @Test
     void Bearer_접두사가_없으면_토큰이_없는_것으로_본다() throws Exception {
-        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1");
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, token))
                 .andExpect(status().isUnauthorized())
@@ -161,13 +161,13 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
     }
 
-    // --- 블랙리스트 (로그아웃된 액세스 토큰) ---
+    // --- 블랙리스트 (로그아웃된 세션) ---
 
+    // 로그아웃은 세션 단위로 막으므로, 로그아웃과 경합한 재발급이 같은 세션으로 만든 다른 토큰도 거부된다.
     @Test
-    void 블랙리스트에_오른_토큰이면_401_INVALID_TOKEN() throws Exception {
-        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
-        String jti = jwtProvider.parseAccessTokenClaims(token).tokenId();
-        given(accessTokenBlacklist.contains(jti)).willReturn(true);
+    void 로그아웃된_세션의_토큰이면_다른_토큰이라도_401_INVALID_TOKEN() throws Exception {
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1");
+        given(accessTokenBlacklist.contains("sid-1")).willReturn(true);
 
         mockMvc.perform(get("/api/ping").header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(status().isUnauthorized())
@@ -247,7 +247,7 @@ class SecurityConfigTest {
 
     @Test
     void 컨트롤러는_AuthenticationPrincipal로_AuthUser를_받는다() throws Exception {
-        String token = jwtProvider.createAccessToken(42L, Role.TEACHER);
+        String token = jwtProvider.createAccessToken(42L, Role.TEACHER, "sid-1");
 
         mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
                 .andExpect(status().isOk())
@@ -274,7 +274,7 @@ class SecurityConfigTest {
 
     @Test
     void access_token_쿠키로_인증할_수_있다() throws Exception {
-        String token = jwtProvider.createAccessToken(42L, Role.STUDENT);
+        String token = jwtProvider.createAccessToken(42L, Role.STUDENT, "sid-1");
 
         mockMvc.perform(get("/api/me").cookie(accessCookie(token)))
                 .andExpect(status().isOk())
@@ -283,8 +283,8 @@ class SecurityConfigTest {
 
     @Test
     void 쿠키와_헤더가_모두_있으면_쿠키의_토큰을_쓴다() throws Exception {
-        String cookieToken = jwtProvider.createAccessToken(42L, Role.STUDENT);
-        String headerToken = jwtProvider.createAccessToken(7L, Role.TEACHER);
+        String cookieToken = jwtProvider.createAccessToken(42L, Role.STUDENT, "sid-1");
+        String headerToken = jwtProvider.createAccessToken(7L, Role.TEACHER, "sid-1");
 
         mockMvc.perform(get("/api/me")
                         .cookie(accessCookie(cookieToken))
@@ -303,7 +303,7 @@ class SecurityConfigTest {
 
     @Test
     void access_token_쿠키에_리프레시_토큰을_넣으면_401_INVALID_TOKEN() throws Exception {
-        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT, "sid-1");
 
         mockMvc.perform(get("/api/ping").cookie(accessCookie(refreshToken)))
                 .andExpect(status().isUnauthorized())
@@ -325,7 +325,7 @@ class SecurityConfigTest {
     void 허용되지_않은_origin의_쿠키_인증_POST는_403으로_거부된다() throws Exception {
         mockMvc.perform(post("/api/ping")
                         .header(HttpHeaders.ORIGIN, "http://evil.example")
-                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1"))))
                 .andExpect(status().isForbidden());
     }
 
@@ -333,7 +333,7 @@ class SecurityConfigTest {
     void origin이_null인_쿠키_인증_POST는_403으로_거부된다() throws Exception {
         mockMvc.perform(post("/api/ping")
                         .header(HttpHeaders.ORIGIN, "null")
-                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1"))))
                 .andExpect(status().isForbidden());
     }
 
@@ -341,7 +341,7 @@ class SecurityConfigTest {
     void 허용된_origin의_쿠키_인증_POST는_통과한다() throws Exception {
         mockMvc.perform(post("/api/ping")
                         .header(HttpHeaders.ORIGIN, "http://localhost:3000")
-                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1"))))
                 .andExpect(status().isOk());
     }
 
@@ -349,14 +349,14 @@ class SecurityConfigTest {
     void API와_같은_origin의_POST는_통과한다() throws Exception {
         mockMvc.perform(post("/api/ping")
                         .header(HttpHeaders.ORIGIN, "http://localhost")
-                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1"))))
                 .andExpect(status().isOk());
     }
 
     @Test
     void origin이_없는_POST는_브라우저_요청이_아니므로_통과한다() throws Exception {
         mockMvc.perform(post("/api/ping")
-                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT))))
+                        .cookie(accessCookie(jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1"))))
                 .andExpect(status().isOk());
     }
 
@@ -394,7 +394,7 @@ class SecurityConfigTest {
     }
 
     private String tokenOf(Role role) {
-        return bearer(jwtProvider.createAccessToken(1L, role));
+        return bearer(jwtProvider.createAccessToken(1L, role, "sid-1"));
     }
 
     private static String bearer(String token) {
