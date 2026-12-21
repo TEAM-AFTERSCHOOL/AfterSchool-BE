@@ -1,6 +1,8 @@
 package com.teamafterschool.afterschool.domain.auth.service;
 
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResult;
+import com.teamafterschool.afterschool.domain.auth.dto.ReissueResult;
+import com.teamafterschool.afterschool.domain.auth.exception.TokenReissueException;
 import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.repository.RefreshTokenRepository;
 import com.teamafterschool.afterschool.domain.user.entity.Role;
@@ -11,10 +13,15 @@ import com.teamafterschool.afterschool.global.exception.ErrorCode;
 import com.teamafterschool.afterschool.global.security.AccessTokenBlacklist;
 import com.teamafterschool.afterschool.global.security.AuthUser;
 import com.teamafterschool.afterschool.global.security.jwt.AccessTokenClaims;
+import com.teamafterschool.afterschool.global.security.jwt.JwtAuthenticationException;
 import com.teamafterschool.afterschool.global.security.jwt.JwtProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -29,6 +36,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
@@ -219,6 +228,86 @@ class AuthServiceTest {
 
         verify(accessTokenBlacklist).add("jti-7", ACCESS_EXPIRES_AT);
         verify(refreshTokenRepository).deleteIfMatches(Role.TEACHER, 7L, "refresh");
+    }
+
+    // --- 토큰 재발급 (학생·교직원·어드민 공통) ---
+
+    @Test
+    void 재발급하면_새_액세스_토큰과_리프레시_토큰을_발급하고_저장된_리프레시_토큰을_교체한다() {
+        given(jwtProvider.parseRefreshToken("old-refresh")).willReturn(new AuthUser(1L, Role.STUDENT));
+        given(jwtProvider.createAccessToken(1L, Role.STUDENT)).willReturn("new-access");
+        given(jwtProvider.createRefreshToken(1L, Role.STUDENT)).willReturn("new-refresh");
+        given(refreshTokenRepository.replaceIfMatches(Role.STUDENT, 1L, "old-refresh", "new-refresh")).willReturn(true);
+
+        ReissueResult result = authService.reissue("old-refresh");
+
+        assertThat(result.accessToken()).isEqualTo("new-access");
+        assertThat(result.refreshToken()).isEqualTo("new-refresh");
+        verify(refreshTokenRepository).replaceIfMatches(Role.STUDENT, 1L, "old-refresh", "new-refresh");
+    }
+
+    @Test
+    void 교직원은_교직원_키의_리프레시_토큰을_교체한다() {
+        given(jwtProvider.parseRefreshToken("old-refresh")).willReturn(new AuthUser(7L, Role.TEACHER));
+        given(jwtProvider.createAccessToken(7L, Role.TEACHER)).willReturn("new-access");
+        given(jwtProvider.createRefreshToken(7L, Role.TEACHER)).willReturn("new-refresh");
+        given(refreshTokenRepository.replaceIfMatches(Role.TEACHER, 7L, "old-refresh", "new-refresh")).willReturn(true);
+
+        authService.reissue("old-refresh");
+
+        verify(refreshTokenRepository).replaceIfMatches(Role.TEACHER, 7L, "old-refresh", "new-refresh");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   "})
+    void 리프레시_토큰_쿠키가_없으면_AUTHENTICATION_REQUIRED(String refreshToken) {
+        assertReissueFails(() -> authService.reissue(refreshToken), ErrorCode.AUTHENTICATION_REQUIRED);
+
+        verifyNoInteractions(jwtProvider, refreshTokenRepository);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ErrorCode.class, names = {"TOKEN_EXPIRED", "INVALID_TOKEN"})
+    void 리프레시_토큰_검증에_실패하면_같은_에러코드로_실패하고_저장소를_건드리지_않는다(ErrorCode errorCode) {
+        given(jwtProvider.parseRefreshToken("bad-refresh")).willThrow(new JwtAuthenticationException(errorCode));
+
+        assertReissueFails(() -> authService.reissue("bad-refresh"), errorCode);
+
+        verifyNoInteractions(refreshTokenRepository);
+    }
+
+    // 세션은 사용자당 1개다. 저장된 토큰과 다르면 다른 기기에서 다시 로그인했거나, 이미 로그아웃했거나,
+    // 이미 교체된 토큰이므로 요청한 쪽만 다시 로그인하게 하고 저장된 세션은 건드리지 않는다.
+    @Test
+    void 저장된_리프레시_토큰과_다르면_INVALID_TOKEN이고_저장된_세션은_지우지_않는다() {
+        given(jwtProvider.parseRefreshToken("old-refresh")).willReturn(new AuthUser(1L, Role.STUDENT));
+        given(jwtProvider.createRefreshToken(1L, Role.STUDENT)).willReturn("new-refresh");
+        given(refreshTokenRepository.replaceIfMatches(Role.STUDENT, 1L, "old-refresh", "new-refresh")).willReturn(false);
+
+        assertReissueFails(() -> authService.reissue("old-refresh"), ErrorCode.INVALID_TOKEN);
+
+        verify(refreshTokenRepository, never()).delete(any(), any());
+        verify(refreshTokenRepository, never()).deleteIfMatches(any(), any(), any());
+    }
+
+    // Redis 장애는 재로그인이 필요한 상황이 아니므로 TokenReissueException(쿠키 삭제)으로 바꾸지 않는다.
+    @Test
+    void Redis_장애는_그대로_전파되어_쿠키를_지우지_않는다() {
+        given(jwtProvider.parseRefreshToken("old-refresh")).willReturn(new AuthUser(1L, Role.STUDENT));
+        given(refreshTokenRepository.replaceIfMatches(any(), anyLong(), anyString(), any()))
+                .willThrow(new RedisConnectionFailureException("down"));
+
+        assertThatThrownBy(() -> authService.reissue("old-refresh"))
+                .isInstanceOf(RedisConnectionFailureException.class);
+    }
+
+    private static void assertReissueFails(org.assertj.core.api.ThrowableAssert.ThrowingCallable call,
+                                           ErrorCode errorCode) {
+        assertThatThrownBy(call)
+                .isInstanceOf(TokenReissueException.class)
+                .extracting(e -> ((TokenReissueException) e).getErrorCode())
+                .isEqualTo(errorCode);
     }
 
     private void assertInvalidCredentials(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
