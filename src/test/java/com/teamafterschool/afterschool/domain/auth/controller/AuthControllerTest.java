@@ -1,6 +1,7 @@
 package com.teamafterschool.afterschool.domain.auth.controller;
 
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResult;
+import com.teamafterschool.afterschool.domain.auth.dto.ReissueResult;
 import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.service.AuthService;
 import com.teamafterschool.afterschool.global.config.ClockConfig;
@@ -24,7 +25,9 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -37,7 +40,6 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
@@ -173,7 +175,7 @@ class AuthControllerTest {
 
     @Test
     void 로그아웃하면_200과_data가_null인_ApiResponse를_내려준다() throws Exception {
-        String access = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String access = jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1");
 
         mockMvc.perform(post(LOGOUT)
                         .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, access),
@@ -182,14 +184,14 @@ class AuthControllerTest {
                 .andExpect(content().json("{\"success\":true,\"data\":null,\"error\":null}", JsonCompareMode.STRICT));
 
         ArgumentCaptor<AccessTokenClaims> claims = ArgumentCaptor.forClass(AccessTokenClaims.class);
-        verify(authService).logout(claims.capture(), eq("refresh"));
+        verify(authService).logout(claims.capture());
         assertThat(claims.getValue().authUser().userId()).isEqualTo(1L);
-        assertThat(claims.getValue().tokenId()).isEqualTo(jwtProvider.parseAccessTokenClaims(access).tokenId());
+        assertThat(claims.getValue().sessionId()).isEqualTo("sid-1");
     }
 
     @Test
     void 로그아웃하면_액세스_토큰과_리프레시_토큰_쿠키를_삭제한다() throws Exception {
-        String access = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String access = jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1");
 
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)
                 .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, access),
@@ -197,14 +199,17 @@ class AuthControllerTest {
                 .andExpect(status().isOk());
     }
 
+    // 세션 ID로 세션을 끝내므로 리프레시 토큰 쿠키가 없는 클라이언트(Swagger 등)도 같은 방식으로 로그아웃된다.
     @Test
-    void Authorization_헤더로_로그아웃하면_리프레시_토큰_없이_서비스를_호출한다() throws Exception {
-        String access = jwtProvider.createAccessToken(1L, Role.TEACHER);
+    void Authorization_헤더로_로그아웃해도_액세스_토큰의_세션으로_서비스를_호출한다() throws Exception {
+        String access = jwtProvider.createAccessToken(1L, Role.TEACHER, "sid-1");
 
         mockMvc.perform(post(LOGOUT).header(HttpHeaders.AUTHORIZATION, "Bearer " + access))
                 .andExpect(status().isOk());
 
-        verify(authService).logout(any(AccessTokenClaims.class), isNull());
+        ArgumentCaptor<AccessTokenClaims> claims = ArgumentCaptor.forClass(AccessTokenClaims.class);
+        verify(authService).logout(claims.capture());
+        assertThat(claims.getValue().sessionId()).isEqualTo("sid-1");
     }
 
     @Test
@@ -213,7 +218,7 @@ class AuthControllerTest {
                 new JwtProperties("test-secret-key-must-be-at-least-256-bits-long-0123456789",
                         Duration.ofMinutes(30), Duration.ofDays(14)),
                 Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
-        String expired = past.createAccessToken(1L, Role.STUDENT);
+        String expired = past.createAccessToken(1L, Role.STUDENT, "sid-1");
 
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)
                 .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, expired))))
@@ -221,12 +226,12 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("TOKEN_EXPIRED"));
 
-        verify(authService, never()).logout(any(), any());
+        verify(authService, never()).logout(any());
     }
 
     @Test
     void 이미_로그아웃된_토큰으로_로그아웃하면_401_INVALID_TOKEN이고_쿠키는_삭제한다() throws Exception {
-        String access = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String access = jwtProvider.createAccessToken(1L, Role.STUDENT, "sid-1");
         given(accessTokenBlacklist.contains(any())).willReturn(true);
 
         expectTokenCookiesCleared(mockMvc.perform(post(LOGOUT)
@@ -235,7 +240,7 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("INVALID_TOKEN"));
 
-        verify(authService, never()).logout(any(), any());
+        verify(authService, never()).logout(any());
     }
 
     @Test
@@ -253,6 +258,90 @@ class AuthControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    // --- 토큰 재발급 ---
+
+    private static final String REISSUE = "/api/v1/auth/reissue";
+
+    @Test
+    void 재발급하면_200과_data가_null인_ApiResponse를_내려주고_새_토큰을_HttpOnly_쿠키로_내려준다() throws Exception {
+        given(authService.reissue("old-refresh")).willReturn(new ReissueResult("access", "refresh"));
+
+        ResultActions result = mockMvc.perform(post(REISSUE)
+                .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh")));
+
+        result.andExpect(status().isOk())
+                .andExpect(content().json("{\"success\":true,\"data\":null,\"error\":null}", JsonCompareMode.STRICT));
+        expectTokenCookies(result);
+    }
+
+    @Test
+    void 만료된_액세스_토큰_쿠키가_있어도_재발급할_수_있다() throws Exception {
+        String expired = expiredAccessToken();
+        given(authService.reissue("old-refresh")).willReturn(new ReissueResult("access", "refresh"));
+
+        mockMvc.perform(post(REISSUE)
+                        .cookie(new Cookie(TokenCookieProvider.ACCESS_TOKEN, expired),
+                                new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 리프레시_토큰_쿠키가_없으면_null로_서비스를_호출한다() throws Exception {
+        given(authService.reissue(isNull()))
+                .willThrow(new BusinessException(ErrorCode.AUTHENTICATION_REQUIRED));
+
+        mockMvc.perform(post(REISSUE))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ErrorCode.class, names = {"AUTHENTICATION_REQUIRED", "TOKEN_EXPIRED", "INVALID_TOKEN"})
+    // 리뷰 지적 2: 실패 응답이 같은 브라우저의 새 로그인 응답보다 늦게 적용되면 새 로그인 쿠키를 지울 수 있으므로
+    // 재발급 실패에서는 쿠키를 지우지 않는다. 남은 쿠키는 다시 보내도 401이 될 뿐이고, 다음 로그인이 덮어쓴다.
+    void 재발급에_실패하면_401과_에러코드를_내려주고_쿠키는_건드리지_않는다(ErrorCode errorCode) throws Exception {
+        given(authService.reissue(any())).willThrow(new BusinessException(errorCode));
+
+        mockMvc.perform(post(REISSUE)
+                        .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.error.code").value(errorCode.name()))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void Redis_장애로_재발급하지_못하면_500이고_쿠키를_지우지_않는다() throws Exception {
+        given(authService.reissue(any())).willThrow(new RedisConnectionFailureException("down"));
+
+        mockMvc.perform(post(REISSUE)
+                        .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh")))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_SERVER_ERROR"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 허용되지_않은_origin에서의_재발급_요청은_403으로_거부되고_쿠키를_내려주지_않는다() throws Exception {
+        mockMvc.perform(post(REISSUE)
+                        .header(HttpHeaders.ORIGIN, "http://evil.example")
+                        .cookie(new Cookie(TokenCookieProvider.REFRESH_TOKEN, "old-refresh")))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        verify(authService, never()).reissue(any());
+    }
+
+    private static String expiredAccessToken() {
+        JwtProvider past = new JwtProvider(
+                new JwtProperties("test-secret-key-must-be-at-least-256-bits-long-0123456789",
+                        Duration.ofMinutes(30), Duration.ofDays(14)),
+                Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
+        return past.createAccessToken(1L, Role.STUDENT, "sid-1");
     }
 
     private static ResultActions expectTokenCookiesCleared(ResultActions result) throws Exception {

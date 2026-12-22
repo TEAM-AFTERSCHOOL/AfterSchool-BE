@@ -21,6 +21,7 @@ class JwtProviderTest {
     private static final String SECRET = "test-secret-key-must-be-at-least-256-bits-long-0123456789";
     private static final String OTHER_SECRET = "other-secret-key-must-be-at-least-256-bits-long-987654321";
     private static final Instant NOW = Instant.parse("2026-12-14T00:00:00Z");
+    private static final String SID = "sid-1";
 
     private final JwtProperties properties =
             new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14));
@@ -28,7 +29,7 @@ class JwtProviderTest {
 
     @Test
     void 액세스_토큰에서_사용자_ID와_역할을_꺼낼_수_있다() {
-        String token = jwtProvider.createAccessToken(1L, Role.TEACHER);
+        String token = jwtProvider.createAccessToken(1L, Role.TEACHER, SID);
 
         AuthUser authUser = jwtProvider.parseAccessToken(token);
 
@@ -37,26 +38,25 @@ class JwtProviderTest {
     }
 
     @Test
-    void 액세스_토큰에는_블랙리스트_키로_쓸_jti와_만료_시각이_들어_있다() {
-        AccessTokenClaims claims = jwtProvider.parseAccessTokenClaims(jwtProvider.createAccessToken(1L, Role.STUDENT));
+    void 액세스_토큰에는_블랙리스트_키로_쓸_세션_ID가_들어_있다() {
+        AccessTokenClaims claims = jwtProvider.parseAccessTokenClaims(jwtProvider.createAccessToken(1L, Role.STUDENT, SID));
 
         assertThat(claims.authUser()).isEqualTo(new AuthUser(1L, Role.STUDENT));
-        assertThat(claims.tokenId()).isNotBlank();
-        assertThat(claims.expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+        assertThat(claims.sessionId()).isEqualTo(SID);
+    }
+
+    // 1초 안에 같은 세션으로 두 번 발급해도 토큰 문자열이 같아지지 않도록 jti를 넣는다.
+    @Test
+    void 같은_사용자와_세션과_시각이어도_액세스_토큰이_다르다() {
+        String first = jwtProvider.createAccessToken(1L, Role.STUDENT, SID);
+        String second = jwtProvider.createAccessToken(1L, Role.STUDENT, SID);
+
+        assertThat(first).isNotEqualTo(second);
     }
 
     @Test
-    void 같은_사용자와_시각이어도_액세스_토큰마다_jti가_다르다() {
-        String first = jwtProvider.createAccessToken(1L, Role.STUDENT);
-        String second = jwtProvider.createAccessToken(1L, Role.STUDENT);
-
-        assertThat(jwtProvider.parseAccessTokenClaims(first).tokenId())
-                .isNotEqualTo(jwtProvider.parseAccessTokenClaims(second).tokenId());
-    }
-
-    @Test
-    void jti가_없는_액세스_토큰은_블랙리스트로_막을_수_없으므로_INVALID_TOKEN으로_거부된다() {
-        String token = signedAccessToken("STUDENT");
+    void 세션_ID가_없는_액세스_토큰은_로그아웃으로_막을_수_없으므로_INVALID_TOKEN으로_거부된다() {
+        String token = signedToken("access", "STUDENT", null);
 
         assertThatThrownBy(() -> jwtProvider.parseAccessTokenClaims(token))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -66,7 +66,7 @@ class JwtProviderTest {
 
     @Test
     void 만료된_액세스_토큰은_TOKEN_EXPIRED으로_거부된다() {
-        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT, SID);
         JwtProvider later = providerAt(properties, NOW.plus(Duration.ofMinutes(31)));
 
         assertThatThrownBy(() -> later.parseAccessToken(token))
@@ -77,7 +77,7 @@ class JwtProviderTest {
 
     @Test
     void 만료_직전의_액세스_토큰은_통과한다() {
-        String token = jwtProvider.createAccessToken(1L, Role.STUDENT);
+        String token = jwtProvider.createAccessToken(1L, Role.STUDENT, SID);
         JwtProvider later = providerAt(properties, NOW.plus(Duration.ofMinutes(29)));
 
         assertThat(later.parseAccessToken(token).userId()).isEqualTo(1L);
@@ -87,7 +87,7 @@ class JwtProviderTest {
     void 다른_키로_서명된_토큰은_INVALID_TOKEN으로_거부된다() {
         JwtProvider other = providerAt(
                 new JwtProperties(OTHER_SECRET, Duration.ofMinutes(30), Duration.ofDays(14)), NOW);
-        String token = other.createAccessToken(1L, Role.ADMIN);
+        String token = other.createAccessToken(1L, Role.ADMIN, SID);
 
         assertThatThrownBy(() -> jwtProvider.parseAccessToken(token))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -105,7 +105,7 @@ class JwtProviderTest {
 
     @Test
     void 리프레시_토큰은_액세스_토큰으로_쓸_수_없다() {
-        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+        String refreshToken = jwtProvider.createRefreshToken(1L, Role.STUDENT, SID);
 
         assertThatThrownBy(() -> jwtProvider.parseAccessToken(refreshToken))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -115,35 +115,44 @@ class JwtProviderTest {
 
     @Test
     void 리프레시_토큰에서_사용자_ID와_역할을_꺼낼_수_있다() {
-        String refreshToken = jwtProvider.createRefreshToken(7L, Role.TEACHER);
+        String refreshToken = jwtProvider.createRefreshToken(7L, Role.TEACHER, SID);
 
-        AuthUser authUser = jwtProvider.parseRefreshToken(refreshToken);
+        RefreshTokenClaims claims = jwtProvider.parseRefreshToken(refreshToken);
 
-        assertThat(authUser.userId()).isEqualTo(7L);
-        assertThat(authUser.role()).isEqualTo(Role.TEACHER);
+        assertThat(claims.authUser()).isEqualTo(new AuthUser(7L, Role.TEACHER));
+        assertThat(claims.sessionId()).isEqualTo(SID);
     }
 
+    // 1초 안에 재발급하면 jti가 없을 때 이전 토큰과 같은 문자열이 되어, 교체해도 이전 토큰이 계속 유효해진다.
     @Test
-    void 같은_사용자가_같은_시각에_로그인해도_리프레시_토큰이_다르다() {
-        // iat/exp는 초 단위라 jti가 없으면 1초 안의 두 로그인이 같은 토큰을 받아,
-        // 한쪽 로그아웃의 "값이 같을 때만 삭제"가 다른 쪽 세션까지 지운다.
-        String first = jwtProvider.createRefreshToken(1L, Role.STUDENT);
-        String second = jwtProvider.createRefreshToken(1L, Role.STUDENT);
+    void 같은_세션으로_같은_시각에_재발급해도_리프레시_토큰이_다르다() {
+        String first = jwtProvider.createRefreshToken(1L, Role.STUDENT, SID);
+        String second = jwtProvider.createRefreshToken(1L, Role.STUDENT, SID);
 
         assertThat(first).isNotEqualTo(second);
     }
 
     @Test
+    void 세션_ID가_없는_리프레시_토큰은_INVALID_TOKEN으로_거부된다() {
+        String token = signedToken("refresh", "STUDENT", null);
+
+        assertThatThrownBy(() -> jwtProvider.parseRefreshToken(token))
+                .isInstanceOf(JwtAuthenticationException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
     void 같은_ID와_시각이어도_역할이_다르면_리프레시_토큰이_다르다() {
-        String studentToken = jwtProvider.createRefreshToken(1L, Role.STUDENT);
-        String teacherToken = jwtProvider.createRefreshToken(1L, Role.TEACHER);
+        String studentToken = jwtProvider.createRefreshToken(1L, Role.STUDENT, SID);
+        String teacherToken = jwtProvider.createRefreshToken(1L, Role.TEACHER, SID);
 
         assertThat(studentToken).isNotEqualTo(teacherToken);
     }
 
     @Test
     void role_클레임이_없는_리프레시_토큰은_INVALID_TOKEN으로_거부된다() {
-        String token = signedToken("refresh", null);
+        String token = signedToken("refresh", null, SID);
 
         assertThatThrownBy(() -> jwtProvider.parseRefreshToken(token))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -153,7 +162,7 @@ class JwtProviderTest {
 
     @Test
     void 알_수_없는_role의_리프레시_토큰은_INVALID_TOKEN으로_거부된다() {
-        String token = signedToken("refresh", "SUPERUSER");
+        String token = signedToken("refresh", "SUPERUSER", SID);
 
         assertThatThrownBy(() -> jwtProvider.parseRefreshToken(token))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -163,7 +172,7 @@ class JwtProviderTest {
 
     @Test
     void 액세스_토큰은_리프레시_토큰으로_쓸_수_없다() {
-        String accessToken = jwtProvider.createAccessToken(7L, Role.STUDENT);
+        String accessToken = jwtProvider.createAccessToken(7L, Role.STUDENT, SID);
 
         assertThatThrownBy(() -> jwtProvider.parseRefreshToken(accessToken))
                 .isInstanceOf(JwtAuthenticationException.class)
@@ -201,18 +210,22 @@ class JwtProviderTest {
 
     /** 올바른 키로 서명했지만 role 클레임만 조작한 액세스 토큰. */
     private static String signedAccessToken(String role) {
-        return signedToken("access", role);
+        return signedToken("access", role, SID);
     }
 
-    /** 올바른 키로 서명했지만 role 클레임만 조작한 토큰. */
-    private static String signedToken(String type, String role) {
+    /** 올바른 키로 서명했지만 role, sid 클레임을 조작한 토큰. null이면 클레임을 넣지 않는다. */
+    private static String signedToken(String type, String role, String sessionId) {
         var builder = Jwts.builder()
                 .subject("1")
                 .claim("type", type)
+                .id("jti")
                 .issuedAt(Date.from(NOW))
                 .expiration(Date.from(NOW.plus(Duration.ofMinutes(30))));
         if (role != null) {
             builder.claim("role", role);
+        }
+        if (sessionId != null) {
+            builder.claim("sid", sessionId);
         }
         return builder.signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
     }

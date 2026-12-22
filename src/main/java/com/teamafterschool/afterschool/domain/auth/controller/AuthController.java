@@ -2,6 +2,7 @@ package com.teamafterschool.afterschool.domain.auth.controller;
 
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResponse;
 import com.teamafterschool.afterschool.domain.auth.dto.LoginResult;
+import com.teamafterschool.afterschool.domain.auth.dto.ReissueResult;
 import com.teamafterschool.afterschool.domain.auth.dto.StudentLoginRequest;
 import com.teamafterschool.afterschool.domain.auth.service.AuthService;
 import com.teamafterschool.afterschool.global.common.ApiResponse;
@@ -38,14 +39,26 @@ public class AuthController {
 
     // 학생·교직원·어드민 공통. 토큰이 잘못되어 401이 나는 경우의 쿠키 삭제는 RestAuthenticationEntryPoint가 맡는다.
     // 액세스 토큰은 다시 파싱하지 않고 인증 필터가 검증해 credentials에 담은 내용을 그대로 쓴다.
+    // 세션은 액세스 토큰의 세션 ID로 끝내므로 리프레시 토큰 쿠키는 읽지 않는다.
     @PostMapping("/auth/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CurrentSecurityContext(expression = "authentication.credentials") AccessTokenClaims claims,
-            @CookieValue(name = TokenCookieProvider.REFRESH_TOKEN, required = false) String refreshToken) {
-        authService.logout(claims, refreshToken);
+            @CurrentSecurityContext(expression = "authentication.credentials") AccessTokenClaims claims) {
+        authService.logout(claims);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireAccessToken().toString())
                 .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.expireRefreshToken().toString())
+                .body(ApiResponse.ok());
+    }
+
+    // 학생·교직원·어드민 공통. 액세스 토큰이 만료된 상태에서 부르므로 인증 없이 접근할 수 있고, 리프레시 토큰 쿠키로만 확인한다.
+    // 재발급에 실패해도 토큰 쿠키는 지우지 않는다. (AuthService.reissue 참고)
+    @PostMapping("/auth/reissue")
+    public ResponseEntity<ApiResponse<Void>> reissue(
+            @CookieValue(name = TokenCookieProvider.REFRESH_TOKEN, required = false) String refreshToken) {
+        ReissueResult result = authService.reissue(refreshToken);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.accessToken(result.accessToken()).toString())
+                .header(HttpHeaders.SET_COOKIE, tokenCookieProvider.refreshToken(result.refreshToken()).toString())
                 .body(ApiResponse.ok());
     }
 }
