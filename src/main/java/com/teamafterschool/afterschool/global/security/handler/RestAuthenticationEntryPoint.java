@@ -1,7 +1,6 @@
 package com.teamafterschool.afterschool.global.security.handler;
 
 import com.teamafterschool.afterschool.global.exception.ErrorCode;
-import com.teamafterschool.afterschool.global.security.SecurityConfig;
 import com.teamafterschool.afterschool.global.security.TokenCookieProvider;
 import com.teamafterschool.afterschool.global.security.jwt.JwtAuthenticationFilter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
 
+    private static final String LOGOUT_PATH = "/api/v1/auth/logout";
+
     private final JsonMapper jsonMapper;
     private final TokenCookieProvider tokenCookieProvider;
 
@@ -41,6 +42,6 @@ public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
 
     private static boolean isLogout(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        return HttpMethod.POST.matches(request.getMethod()) && SecurityConfig.LOGOUT_PATH.equals(path);
+        return HttpMethod.POST.matches(request.getMethod()) && LOGOUT_PATH.equals(path);
     }
 }
