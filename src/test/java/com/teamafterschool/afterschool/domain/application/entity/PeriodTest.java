@@ -99,6 +99,31 @@ class PeriodTest {
         assertThat(period.getEndAt()).isEqualTo(END);
     }
 
+    @Test
+    void 시작_시각과_같은_시각에_close를_호출하면_INVALID_PERIOD() {
+        Period period = Period.of(PeriodType.APPLICATION, START, END);
+
+        assertErrorCode(() -> period.close(START), ErrorCode.INVALID_PERIOD);
+        assertErrorCode(() -> period.close(START.plusNanos(500_000_000)), ErrorCode.INVALID_PERIOD);
+        assertThat(period.getEndAt()).isEqualTo(END);
+    }
+
+    @Test
+    void 소수_초는_초_단위로_정규화한_뒤_검증하고_저장한다() {
+        LocalDateTime startWithNanos = LocalDateTime.of(2026, 3, 2, 9, 0, 0, 100_000_000);
+        LocalDateTime endWithNanos = LocalDateTime.of(2026, 3, 2, 9, 0, 0, 900_000_000);
+
+        assertErrorCode(
+                () -> Period.of(PeriodType.APPLICATION, startWithNanos, endWithNanos),
+                ErrorCode.INVALID_PERIOD
+        );
+
+        LocalDateTime validEndWithNanos = LocalDateTime.of(2026, 3, 2, 9, 0, 1, 900_000_000);
+        Period period = Period.of(PeriodType.APPLICATION, startWithNanos, validEndWithNanos);
+        assertThat(period.getStartAt()).isEqualTo(LocalDateTime.of(2026, 3, 2, 9, 0, 0));
+        assertThat(period.getEndAt()).isEqualTo(LocalDateTime.of(2026, 3, 2, 9, 0, 1));
+    }
+
     private static void assertErrorCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable call,
                                         ErrorCode errorCode) {
         assertThatThrownBy(call)

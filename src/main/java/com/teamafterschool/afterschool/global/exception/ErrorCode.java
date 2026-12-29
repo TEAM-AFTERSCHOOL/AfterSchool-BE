@@ -47,7 +47,7 @@ public enum ErrorCode {
 
     // application period
     INVALID_PERIOD(HttpStatus.BAD_REQUEST, "종료 일시가 시작 일시보다 빠릅니다."),
-    PERIOD_NOT_SET(HttpStatus.NOT_FOUND, "수강 신청 기간이 설정되지 않았습니다."),
+    PERIOD_NOT_SET(HttpStatus.NOT_FOUND, "기간이 설정되지 않았습니다."),
     PERIOD_NOT_OPEN(HttpStatus.CONFLICT, "진행 중인 기간이 아닙니다."),
     NOT_APPLICATION_PERIOD(HttpStatus.BAD_REQUEST, "수강 신청 기간이 아닙니다."),
 

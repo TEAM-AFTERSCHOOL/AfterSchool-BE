@@ -275,7 +275,8 @@ class AdminPeriodControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("PERIOD_NOT_SET"));
+                .andExpect(jsonPath("$.error.code").value("PERIOD_NOT_SET"))
+                .andExpect(jsonPath("$.error.message").value("기간이 설정되지 않았습니다."));
     }
 
     @Test

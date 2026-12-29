@@ -19,6 +19,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.support.TransactionOperations;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,7 +44,7 @@ class PeriodServiceTest {
     @BeforeEach
     void setUp() {
         clock = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
-        periodService = new PeriodService(periodRepository, clock);
+        periodService = new PeriodService(periodRepository, clock, TransactionOperations.withoutTransaction());
     }
 
     // --- 설정 / 수정 ---
@@ -59,6 +61,24 @@ class PeriodServiceTest {
         ArgumentCaptor<Period> captor = ArgumentCaptor.forClass(Period.class);
         verify(periodRepository).save(captor.capture());
         assertThat(captor.getValue().getType()).isEqualTo(PeriodType.APPLICATION);
+        assertThat(response).isEqualTo(new PeriodResponse(startAt, endAt, PeriodStatus.BEFORE));
+    }
+
+    @Test
+    void 동시_최초_저장으로_PK_충돌이_나면_재조회해_덮어쓴다() {
+        LocalDateTime startAt = NOW.plusDays(1);
+        LocalDateTime endAt = NOW.plusDays(2);
+        Period winner = Period.of(PeriodType.APPLICATION, NOW.plusDays(3), NOW.plusDays(4));
+        given(periodRepository.findById(PeriodType.APPLICATION))
+                .willReturn(Optional.empty())
+                .willReturn(Optional.of(winner));
+        given(periodRepository.save(any(Period.class)))
+                .willThrow(new DataIntegrityViolationException("duplicate key"));
+
+        PeriodResponse response = periodService.setPeriod(PeriodType.APPLICATION, new PeriodRequest(startAt, endAt));
+
+        assertThat(winner.getStartAt()).isEqualTo(startAt);
+        assertThat(winner.getEndAt()).isEqualTo(endAt);
         assertThat(response).isEqualTo(new PeriodResponse(startAt, endAt, PeriodStatus.BEFORE));
     }
 

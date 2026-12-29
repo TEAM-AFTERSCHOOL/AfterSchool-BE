@@ -10,6 +10,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -41,31 +42,42 @@ public class Period extends BaseEntity {
         if (type == null) {
             throw new BusinessException(ErrorCode.MISSING_REQUIRED_FIELD);
         }
-        validatePeriod(startAt, endAt);
-        return new Period(type, startAt, endAt);
+        LocalDateTime normalizedStartAt = truncateToSeconds(startAt);
+        LocalDateTime normalizedEndAt = truncateToSeconds(endAt);
+        validatePeriod(normalizedStartAt, normalizedEndAt);
+        return new Period(type, normalizedStartAt, normalizedEndAt);
     }
 
     public void update(LocalDateTime startAt, LocalDateTime endAt) {
-        validatePeriod(startAt, endAt);
-        this.startAt = startAt;
-        this.endAt = endAt;
+        LocalDateTime normalizedStartAt = truncateToSeconds(startAt);
+        LocalDateTime normalizedEndAt = truncateToSeconds(endAt);
+        validatePeriod(normalizedStartAt, normalizedEndAt);
+        this.startAt = normalizedStartAt;
+        this.endAt = normalizedEndAt;
     }
 
     public void close(LocalDateTime now) {
-        if (getStatus(now) != PeriodStatus.OPEN) {
+        LocalDateTime normalizedNow = truncateToSeconds(now);
+        if (getStatus(normalizedNow) != PeriodStatus.OPEN) {
             throw new BusinessException(ErrorCode.PERIOD_NOT_OPEN);
         }
-        this.endAt = now;
+        validatePeriod(startAt, normalizedNow);
+        this.endAt = normalizedNow;
     }
 
     public PeriodStatus getStatus(LocalDateTime now) {
-        if (now.isBefore(startAt)) {
+        LocalDateTime normalizedNow = truncateToSeconds(now);
+        if (normalizedNow.isBefore(startAt)) {
             return PeriodStatus.BEFORE;
         }
-        if (now.isBefore(endAt)) {
+        if (normalizedNow.isBefore(endAt)) {
             return PeriodStatus.OPEN;
         }
         return PeriodStatus.CLOSED;
+    }
+
+    private static LocalDateTime truncateToSeconds(LocalDateTime value) {
+        return value == null ? null : value.truncatedTo(ChronoUnit.SECONDS);
     }
 
     private static void validatePeriod(LocalDateTime startAt, LocalDateTime endAt) {

@@ -276,7 +276,7 @@ D-007의 블랙리스트 키와 리프레시 토큰 삭제 방식, D-008의 재�
 - `period` 단일 테이블을 두고 `type`(`PeriodType`: `APPLICATION`, `SURVEY`)을 PK로 사용한다. 신청과 설문은 각각 최대 1행만 존재해 서로 덮어쓰지 않는다.
 - `is_open` 컬럼은 두지 않고 `BaseEntity`(`created_at`, `updated_at`)를 그대로 상속한다. 기간 상태(`BEFORE`, `OPEN`, `CLOSED`)는 저장하지 않고 `Clock` 기준 현재 시각과 `startAt`, `endAt`으로 계산한다. (`startAt <= now < endAt`일 때 `OPEN`, `now < startAt`일 때 `BEFORE`, `now >= endAt`일 때 `CLOSED`)
 - 종료 일시가 시작 일시보다 빠르거나 같으면(`!endAt.isAfter(startAt)`) 400 `INVALID_PERIOD`로 거부한다.
-- 요청은 ISO-8601 `LocalDateTime`으로 받고(날짜만 입력 시 400 `INVALID_INPUT`), 응답은 `yyyy-MM-dd'T'HH:mm:ss` 포맷으로 고정한다.
+- 요청은 ISO-8601 `LocalDateTime`으로 받고(날짜만 입력 시 400 `INVALID_INPUT`), 입력·저장·상태 계산 모두 초 단위로 정규화해 응답(`yyyy-MM-dd'T'HH:mm:ss`)과 정밀도를 일치시킨다.
 - 어드민 API는 통합 경로와 액션 엔드포인트로 구성한다.
   - `PUT /api/v1/admin/periods/{type}`: 기간 설정/수정(upsert), `startAt`/`endAt` 필수
   - `POST /api/v1/admin/periods/{type}/open`: 지금 열기, `endAt` 필수, 서버가 `startAt = now`로 설정 (`endAt <= now`면 400 `INVALID_PERIOD`)
@@ -289,6 +289,6 @@ D-007의 블랙리스트 키와 리프레시 토큰 삭제 방식, D-008의 재�
 - `endAt.isBefore(startAt)`만 거부: 시작과 종료가 동일한 0초 기간이 저장되어 의미 없는 데이터가 남는다.
 
 ### 영향
-- 학생·교사 조회 API(`GET /api/v1/application-period` 등)와 신청/설문 가능 여부 판정은 `PeriodRepository.findById(PeriodType)`와 `Period.getStatus(now)`를 재사용한다.
+- 학생·교사 조회 API(`GET /api/v1/application-period` 등)와 신청/설문 가능 여부 판정은 후속 PR에서 `PeriodRepository.findById(PeriodType)`와 `Period.getStatus(now)`를 재사용해 연결한다.
 - 노션 ERD의 `application_period`(`is_open` 포함)와 API 명세서는 이 결정에 맞춰 갱신이 필요하다.
 - `PERIOD_NOT_OPEN`(409) `ErrorCode`가 추가된다.

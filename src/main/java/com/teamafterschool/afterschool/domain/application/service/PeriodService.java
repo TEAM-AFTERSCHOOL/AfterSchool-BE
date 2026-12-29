@@ -11,8 +11,10 @@ import com.teamafterschool.afterschool.global.exception.ErrorCode;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 @RequiredArgsConstructor
@@ -21,14 +23,13 @@ public class PeriodService {
 
     private final PeriodRepository periodRepository;
     private final Clock clock;
+    private final TransactionOperations transactionOperations;
 
-    @Transactional
     public PeriodResponse setPeriod(PeriodType type, PeriodRequest request) {
         Period period = upsert(type, request.startAt(), request.endAt());
         return PeriodResponse.of(period, LocalDateTime.now(clock));
     }
 
-    @Transactional
     public PeriodResponse openPeriod(PeriodType type, OpenPeriodRequest request) {
         if (request.endAt() == null) {
             throw new BusinessException(ErrorCode.MISSING_REQUIRED_FIELD);
@@ -47,7 +48,16 @@ public class PeriodService {
         return PeriodResponse.of(period, now);
     }
 
+    // 동시 최초 INSERT 경합 시 한쪽 트랜잭션이 PK 충돌로 롤백되면 새 트랜잭션에서 재조회해 덮어쓴다.
     private Period upsert(PeriodType type, LocalDateTime startAt, LocalDateTime endAt) {
+        try {
+            return transactionOperations.execute(status -> upsertOnce(type, startAt, endAt));
+        } catch (DataIntegrityViolationException e) {
+            return transactionOperations.execute(status -> upsertOnce(type, startAt, endAt));
+        }
+    }
+
+    private Period upsertOnce(PeriodType type, LocalDateTime startAt, LocalDateTime endAt) {
         return periodRepository.findById(type)
                 .map(existing -> {
                     existing.update(startAt, endAt);
