@@ -42,7 +42,6 @@ public class SecurityConfig {
             "/api/v1/auth/email/verify",
             "/api/v1/auth/password/reset"
     };
-    public static final String LOGOUT_PATH = "/api/v1/auth/logout";
     private static final String[] SWAGGER_PATHS = {"/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html"};
 
     private final AppSecurityProperties securityProperties;

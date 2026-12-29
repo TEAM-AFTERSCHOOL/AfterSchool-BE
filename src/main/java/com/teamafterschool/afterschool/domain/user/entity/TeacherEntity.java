@@ -2,8 +2,11 @@ package com.teamafterschool.afterschool.domain.user.entity;
 
 import com.teamafterschool.afterschool.global.common.BaseEntity;
 import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 
 @Entity
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class TeacherEntity extends BaseEntity {
 
     @Id
@@ -19,6 +22,7 @@ public class TeacherEntity extends BaseEntity {
     @Column(nullable = false)
     private String name;
 
-    @Column(nullable = false)
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
     private Role role;
 }

@@ -66,6 +66,7 @@ com.teamafterschool.afterschool
 - 시크릿, `application-prod*.yaml`, `.env*`
 - `.github/workflows/**`, `.claude/settings.json`, `AGENTS.md`, `DECISIONS.md`의 기존 결정 내용
   (새 결정 추가 제안은 가능)
+- 이미 머지된 `src/main/resources/db/migration/` 파일
 
 ## 코드 규칙
 
@@ -77,6 +78,17 @@ com.teamafterschool.afterschool
 - 예외는 `global/exception`의 공통 예외와 ErrorCode를 사용한다.
 - 서비스 클래스는 `@Transactional(readOnly = true)` 기본, 쓰기 메서드에만 `@Transactional`.
 - 비즈니스 로직을 추가하거나 바꾸면 해당 단위 테스트를 함께 작성한다.
+
+### DB 마이그레이션 (Flyway)
+- 엔티티의 필드, 컬럼, 제약조건, 연관관계, 테이블을 추가·변경·삭제하면 같은 작업에서 Flyway 마이그레이션 파일을 함께 작성한다.
+  엔티티만 바꾸고 마이그레이션을 빼먹지 않는다.
+- 위치: `src/main/resources/db/migration/`
+- 파일명: `V{번호}__{설명}.sql` (예: `V3__add_course_table.sql`). 번호는 기존 최댓값 + 1, 설명은 snake_case 영어.
+- 이미 머지된 마이그레이션 파일은 수정하거나 삭제하지 않는다. 고칠 내용이 있으면 새 버전 파일을 추가한다.
+- 데이터가 있는 테이블에 `NOT NULL` 컬럼을 추가하면 기본값 또는 기존 데이터 채우기 SQL을 같은 파일에 넣는다.
+- 컬럼·테이블 삭제, 이름 변경, 타입 변경처럼 데이터가 사라질 수 있는 변경은 먼저 제안하고 승인받는다.
+- 테이블 구조는 `ddl-auto`가 아니라 마이그레이션으로만 바꾼다. `ddl-auto`를 `update`나 `create`로 바꿔서 해결하지 않는다.
+- 작업 보고에 어떤 엔티티 변경에 어떤 마이그레이션 파일을 붙였는지 적는다.
 
 ## Git
 
