@@ -224,3 +224,35 @@ D-002에서 보안 영역은 개발자가 직접 관리하기로 했으나, 초�
 - 여러 탭이나 요청이 동시에 재발급하면 한 요청만 성공하고 나머지는 401이 된다. 프론트는 재발급 요청을 한 번만 보내고, 나머지 요청은 그 결과를 기다리게 해야 한다.
 - 이전 액세스 토큰은 블랙리스트에 올리지 않으므로 만료 시각까지 유효하다.
 - 확정 시 D-006의 상태를 `대체됨 (→ D-008)`으로 바꾼다.
+
+---
+
+## D-009. 수강 신청·설문 기간 통합 테이블과 즉시 열기·닫기 API 분리
+
+- 날짜: 2026-12-29
+- 상태: 제안
+- 결정자:
+
+### 배경
+수강 신청 기간과 설문 기간을 동일한 기간 관리 API로 통일해야 하며, UI의 "지금 열기"(만료일 지정 필수)와 "지금 닫기"(열린 상태에서 만료일을 현재 시각으로 변경) 버튼의 제약을 서버에서 보장할 필요가 있었다. 기존 ERD의 `application_period`는 신청 기간 전용이며 `is_open` 컬럼을 포함하고 `updated_at`이 없었다.
+
+### 결정
+- `period` 단일 테이블을 두고 `type`(`PeriodType`: `APPLICATION`, `SURVEY`)을 PK로 사용한다. 신청과 설문은 각각 최대 1행만 존재해 서로 덮어쓰지 않는다.
+- `is_open` 컬럼은 두지 않고 `BaseEntity`(`created_at`, `updated_at`)를 그대로 상속한다. 기간 상태(`BEFORE`, `OPEN`, `CLOSED`)는 저장하지 않고 `Clock` 기준 현재 시각과 `startAt`, `endAt`으로 계산한다. (`startAt <= now < endAt`일 때 `OPEN`, `now < startAt`일 때 `BEFORE`, `now >= endAt`일 때 `CLOSED`)
+- 종료 일시가 시작 일시보다 빠르거나 같으면(`!endAt.isAfter(startAt)`) 400 `INVALID_PERIOD`로 거부한다.
+- 요청은 ISO-8601 `LocalDateTime`으로 받고(날짜만 입력 시 400 `INVALID_INPUT`), 응답은 `yyyy-MM-dd'T'HH:mm:ss` 포맷으로 고정한다.
+- 어드민 API는 통합 경로와 액션 엔드포인트로 구성한다.
+  - `PUT /api/v1/admin/periods/{type}`: 기간 설정/수정(upsert), `startAt`/`endAt` 필수
+  - `POST /api/v1/admin/periods/{type}/open`: 지금 열기, `endAt` 필수, 서버가 `startAt = now`로 설정 (`endAt <= now`면 400 `INVALID_PERIOD`)
+  - `POST /api/v1/admin/periods/{type}/close`: 지금 닫기, 미설정 시 404 `PERIOD_NOT_SET`, `OPEN`이 아닌 상태에서 호출 시 409 `PERIOD_NOT_OPEN`, `OPEN`일 때 기존 `startAt`을 유지하고 `endAt = now`로 변경
+
+### 대안
+- 단일 `id = 1L` 고정 upsert: 신청과 설문을 함께 저장하면 한쪽이 다른 한쪽을 덮어쓴다.
+- `application_period` / `survey_period` 테이블 분리: 구조는 단순하지만 동일한 엔티티·서비스·컨트롤러 코드가 중복된다.
+- `PUT` API 하나로 즉시 열기/닫기까지 처리: 클라이언트가 보낸 시각과 일반 수정을 구분할 수 없어 "열린 상태에서만 닫기" 같은 서버 제약을 보장하기 어렵다.
+- `endAt.isBefore(startAt)`만 거부: 시작과 종료가 동일한 0초 기간이 저장되어 의미 없는 데이터가 남는다.
+
+### 영향
+- 학생·교사 조회 API(`GET /api/v1/application-period` 등)와 신청/설문 가능 여부 판정은 `PeriodRepository.findById(PeriodType)`와 `Period.getStatus(now)`를 재사용한다.
+- 노션 ERD의 `application_period`(`is_open` 포함)와 API 명세서는 이 결정에 맞춰 갱신이 필요하다.
+- `PERIOD_NOT_OPEN`(409) `ErrorCode`가 추가된다.
