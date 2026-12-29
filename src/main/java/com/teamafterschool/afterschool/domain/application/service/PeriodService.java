@@ -18,7 +18,6 @@ import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class PeriodService {
 
     private final PeriodRepository periodRepository;
