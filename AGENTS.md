@@ -17,7 +17,8 @@ AI 에이전트(Claude Code 등)가 이 저장소에서 작업할 때 따르는 
 | 테스트 | `./gradlew test` |
 | 전체 빌드 | `./gradlew build` |
 
-`@SpringBootTest`는 PostgreSQL과 Redis가 필요합니다. 로컬에 없으면 단위 테스트(`@WebMvcTest`, `@DataJpaTest`, 순수 JUnit)로 검증하고, 통합 테스트는 CI 결과를 확인합니다.
+`@SpringBootTest`, `@DataRedisTest`, `FlywayMigrationTest`는 PostgreSQL 또는 Redis가 필요합니다. `docker compose up -d`로 띄우고 실행합니다.
+띄울 수 없으면 단위 테스트(`@WebMvcTest`, 순수 JUnit)로 검증하고, 통합 테스트는 CI 결과를 확인합니다.
 
 ### 패키지 구조
 
@@ -30,10 +31,10 @@ com.teamafterschool.afterschool
 │   ├── entity/
 │   └── dto/
 └── global/
+    ├── common/      # ApiResponse, BaseEntity
     ├── config/
-    ├── security/
-    ├── exception/
-    └── response/
+    ├── exception/   # BusinessException, ErrorCode, GlobalExceptionHandler
+    └── security/    # handler/, jwt/ 포함
 ```
 
 ## 작업 범위
@@ -44,10 +45,12 @@ com.teamafterschool.afterschool
 - 테스트 코드
 - Swagger/OpenAPI 문서, README 등 문서
 - 리팩터링 중 동작이 바뀌지 않는 변경
+- 이미 정해진 동작(이슈, API 명세, `DECISIONS.md`)대로 고치는 버그 수정. 재현 테스트를 함께 작성한다.
+  단, 아래 "설계 합의 후 작성"의 다른 항목(보안, 트랜잭션, 테이블, 동시성 등)을 건드리면 그 절차를 따른다.
 
 ### 설계 합의 후 작성 (먼저 제안하고 승인받기)
 - `global/security/**` 인증/인가 (시크릿 값 제외)
-- `**/service/**` 의 비즈니스 규칙
+- `**/service/**` 의 비즈니스 규칙 추가/변경 (정해진 동작대로 고치는 버그 수정은 제외)
 - `@Transactional` 경계 추가/변경
 - 엔티티 연관관계, 테이블 구조 변경
 - Redis 캐시/락 전략, 동시성 처리
@@ -92,9 +95,16 @@ com.teamafterschool.afterschool
 
 ## Git
 
-- 브랜치: `develop`에서 `feature/{이슈번호}-{설명}`, `fix/{이슈번호}-{설명}`
-- 커밋 메시지: `feat: ...`, `fix: ...`, `refactor: ...`, `test: ...`, `docs: ...`, `chore: ...`
+- 이슈를 먼저 만들고(한 기능당 하나), 그 이슈 번호로 `develop`에서 브랜치를 만든다.
+- 브랜치: `feature/{이슈번호}_{설명}`. 버그 수정과 설정 작업은 `fix/`, `chore/`를 같은 형식으로 쓴다.
+- 커밋 메시지: `타입:: 제목` (예: `fix:: 헤더가 안 보이는 버그 수정`). 콜론은 두 개다.
+  - 타입: `feat`(기능), `fix`(버그 수정), `refactor`(리팩터링), `test`(테스트), `docs`(문서), `chore`(프로젝트 세팅), `rename`(파일 생성·구조 변경), `remove`(기능 삭제), `release`(버전 릴리즈), `merge`(머지)
+  - 제목은 한국어로 50자 이내, "~수정", "~추가"처럼 끝맺는다. `어떻게`보다 `무엇을`, `왜`를 적는다.
+  - 대상을 밝힐 때는 제목 앞에 `[대상]`을 붙인다. (예: `fix:: [PeriodService] 종료 시각 검증 수정`)
+- PR 제목과 머지 커밋은 이슈 번호를 넣어 `타입:: (#이슈번호) 제목`으로 쓴다. (예: `feat:: (#48) 수강 신청·설문 기간 API 추가`) 일반 커밋에는 이슈 번호를 넣지 않는다.
 - 커밋과 푸시는 개발자가 요청할 때만 한다.
+- 작업 시작 전 `git fetch` 후 브랜치가 최신 `origin/develop` 기준인지 확인하고, 뒤처져 있으면 개발자에게 알린다.
+- `develop`을 머지한 뒤에는 `AGENTS.md`, `DECISIONS.md`의 변경을 확인하고, 브랜치의 기존 작업이 새 규칙을 지키는지 다시 점검한다.
 - `main`, `develop`에 직접 푸시하지 않는다. 항상 PR로 머지한다.
 - PR 본문에 에이전트가 작성한 부분과 사람이 설계한 부분을 구분해 적는다.
 
