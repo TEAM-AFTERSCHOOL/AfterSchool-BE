@@ -24,6 +24,13 @@ public class PeriodService {
     private final Clock clock;
     private final TransactionOperations transactionOperations;
 
+    @Transactional(readOnly = true)
+    public PeriodResponse getPeriod(PeriodType type) {
+        Period period = periodRepository.findById(type)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PERIOD_NOT_SET));
+        return PeriodResponse.of(period, LocalDateTime.now(clock));
+    }
+
     public PeriodResponse setPeriod(PeriodType type, PeriodRequest request) {
         Period period = upsert(type, request.startAt(), request.endAt());
         return PeriodResponse.of(period, LocalDateTime.now(clock));

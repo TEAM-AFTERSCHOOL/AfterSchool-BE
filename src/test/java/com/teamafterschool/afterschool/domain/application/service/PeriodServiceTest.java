@@ -16,6 +16,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -45,6 +47,34 @@ class PeriodServiceTest {
     void setUp() {
         clock = Clock.fixed(NOW.atZone(ZONE).toInstant(), ZONE);
         periodService = new PeriodService(periodRepository, clock, TransactionOperations.withoutTransaction());
+    }
+
+    // --- 조회 ---
+
+    @ParameterizedTest
+    @CsvSource({
+            "1, 2, BEFORE",
+            "0, 1, OPEN",
+            "-1, 0, CLOSED"
+    })
+    void 기간을_조회하면_현재_시각_기준_상태를_함께_반환한다(int startOffset, int endOffset, PeriodStatus expected) {
+        LocalDateTime startAt = NOW.plusDays(startOffset);
+        LocalDateTime endAt = NOW.plusDays(endOffset);
+        given(periodRepository.findById(PeriodType.SURVEY))
+                .willReturn(Optional.of(Period.of(PeriodType.SURVEY, startAt, endAt)));
+
+        PeriodResponse response = periodService.getPeriod(PeriodType.SURVEY);
+
+        assertThat(response).isEqualTo(new PeriodResponse(startAt, endAt, expected));
+    }
+
+    @Test
+    void 설정된_기간이_없으면_조회는_PERIOD_NOT_SET() {
+        given(periodRepository.findById(PeriodType.APPLICATION)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> periodService.getPeriod(PeriodType.APPLICATION))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PERIOD_NOT_SET));
     }
 
     // --- 설정 / 수정 ---
