@@ -9,6 +9,7 @@ import com.teamafterschool.afterschool.global.common.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -17,13 +18,21 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1/admin/periods")
+@RequestMapping("/api/v1")
 @RequiredArgsConstructor
-public class AdminPeriodController {
+public class PeriodController {
 
     private final PeriodService periodService;
 
-    @PutMapping("/{type}")
+    @GetMapping("/periods/{type}")
+    public ResponseEntity<ApiResponse<PeriodResponse>> getPeriod(
+            @PathVariable PeriodType type
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(periodService.getPeriod(type)));
+    }
+
+    // 어드민 권한은 SecurityConfig의 /api/v1/admin/** 경로 규칙으로 검사하므로 경로에 /admin이 있어야 한다.
+    @PutMapping("/admin/periods/{type}")
     public ResponseEntity<ApiResponse<PeriodResponse>> setPeriod(
             @PathVariable PeriodType type,
             @Valid @RequestBody PeriodRequest request
@@ -31,7 +40,7 @@ public class AdminPeriodController {
         return ResponseEntity.ok(ApiResponse.ok(periodService.setPeriod(type, request)));
     }
 
-    @PostMapping("/{type}/open")
+    @PostMapping("/admin/periods/{type}/open")
     public ResponseEntity<ApiResponse<PeriodResponse>> openPeriod(
             @PathVariable PeriodType type,
             @Valid @RequestBody OpenPeriodRequest request
@@ -39,7 +48,7 @@ public class AdminPeriodController {
         return ResponseEntity.ok(ApiResponse.ok(periodService.openPeriod(type, request)));
     }
 
-    @PostMapping("/{type}/close")
+    @PostMapping("/admin/periods/{type}/close")
     public ResponseEntity<ApiResponse<PeriodResponse>> closePeriod(
             @PathVariable PeriodType type
     ) {

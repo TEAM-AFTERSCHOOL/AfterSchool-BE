@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -48,9 +49,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(
-        controllers = AdminPeriodController.class,
+        controllers = PeriodController.class,
         properties = {
-                "jwt.secret=test-secret-key-must-be-at-least-256-bits-long-0123456789",
+                "jwt.secret=" + PeriodControllerTest.SECRET,
                 "jwt.access-token-validity=30m",
                 "jwt.refresh-token-validity=14d",
                 "app.security.swagger-enabled=false",
@@ -60,9 +61,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         })
 @Import({SecurityConfig.class, JwtProvider.class, ClockConfig.class, GlobalExceptionHandler.class,
         RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class, TokenCookieProvider.class})
-class AdminPeriodControllerTest {
+class PeriodControllerTest {
 
-    private static final String PERIODS = "/api/v1/admin/periods";
+    static final String SECRET = "test-secret-key-must-be-at-least-256-bits-long-0123456789";
+    private static final String PERIODS = "/api/v1/periods";
+    private static final String ADMIN_PERIODS = "/api/v1/admin/periods";
+    private static final LocalDateTime START_AT = LocalDateTime.of(2026, 3, 2, 9, 0, 0);
+    private static final LocalDateTime END_AT = LocalDateTime.of(2026, 3, 4, 18, 0, 0);
 
     @Autowired
     MockMvc mockMvc;
@@ -76,6 +81,91 @@ class AdminPeriodControllerTest {
     @Autowired
     JwtProvider jwtProvider;
 
+    // --- GET /api/v1/periods/{type} ---
+
+    @ParameterizedTest
+    @EnumSource(PeriodType.class)
+    void 신청과_설문_기간을_조회하고_명세서_형식으로_응답받는다(PeriodType type) throws Exception {
+        given(periodService.getPeriod(type))
+                .willReturn(new PeriodResponse(START_AT, END_AT, PeriodStatus.OPEN));
+
+        mockMvc.perform(get(PERIODS + "/" + type.name())
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.STUDENT)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {
+                          "success": true,
+                          "data": {
+                            "startAt": "2026-03-02T09:00:00",
+                            "endAt": "2026-03-04T18:00:00",
+                            "status": "OPEN"
+                          },
+                          "error": null
+                        }
+                        """, JsonCompareMode.STRICT));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Role.class)
+    void 로그인한_모든_역할이_조회할_수_있다(Role role) throws Exception {
+        given(periodService.getPeriod(PeriodType.APPLICATION))
+                .willReturn(new PeriodResponse(START_AT, END_AT, PeriodStatus.BEFORE));
+
+        mockMvc.perform(get(PERIODS + "/APPLICATION")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(role)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("BEFORE"));
+    }
+
+    @Test
+    void 기간이_설정되지_않았으면_404_PERIOD_NOT_SET() throws Exception {
+        given(periodService.getPeriod(PeriodType.APPLICATION))
+                .willThrow(new BusinessException(ErrorCode.PERIOD_NOT_SET));
+
+        mockMvc.perform(get(PERIODS + "/APPLICATION")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.STUDENT)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("PERIOD_NOT_SET"));
+    }
+
+    @Test
+    void 조회에서_잘못된_type이면_400_INVALID_INPUT() throws Exception {
+        mockMvc.perform(get(PERIODS + "/UNKNOWN")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.STUDENT)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+
+        verify(periodService, never()).getPeriod(any());
+    }
+
+    @Test
+    void 조회에서_만료된_토큰이면_401_TOKEN_EXPIRED() throws Exception {
+        JwtProvider past = new JwtProvider(
+                new JwtProperties(SECRET, Duration.ofMinutes(30), Duration.ofDays(14)),
+                Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
+        String expired = past.createAccessToken(1L, Role.STUDENT, "sid-1");
+
+        mockMvc.perform(get(PERIODS + "/APPLICATION")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + expired))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("TOKEN_EXPIRED"));
+
+        verify(periodService, never()).getPeriod(any());
+    }
+
+    @Test
+    void 조회에서_인증_없이_요청하면_401_AUTHENTICATION_REQUIRED() throws Exception {
+        mockMvc.perform(get(PERIODS + "/APPLICATION"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
+
+        verify(periodService, never()).getPeriod(any());
+    }
+
     // --- PUT /api/v1/admin/periods/{type} ---
 
     @ParameterizedTest
@@ -86,7 +176,7 @@ class AdminPeriodControllerTest {
         given(periodService.setPeriod(eq(type), eq(new PeriodRequest(startAt, endAt))))
                 .willReturn(new PeriodResponse(startAt, endAt, PeriodStatus.BEFORE));
 
-        mockMvc.perform(put(PERIODS + "/" + type.name())
+        mockMvc.perform(put(ADMIN_PERIODS + "/" + type.name())
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"startAt\":\"2026-03-02T09:00:00\",\"endAt\":\"2026-03-04T18:00:00\"}"))
@@ -111,7 +201,7 @@ class AdminPeriodControllerTest {
         given(periodService.setPeriod(eq(PeriodType.APPLICATION), eq(new PeriodRequest(startAt, endAt))))
                 .willReturn(new PeriodResponse(startAt, endAt, PeriodStatus.BEFORE));
 
-        mockMvc.perform(put(PERIODS + "/APPLICATION")
+        mockMvc.perform(put(ADMIN_PERIODS + "/APPLICATION")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"startAt\":\"2026-03-02T09:00\",\"endAt\":\"2026-03-04T18:00\"}"))
@@ -129,7 +219,7 @@ class AdminPeriodControllerTest {
             "{\"startAt\":\"2026-03-02T09:00:00\",\"endAt\":null}"
     })
     void 시작이나_종료_일시가_누락되면_400_MISSING_REQUIRED_FIELD(String body) throws Exception {
-        mockMvc.perform(put(PERIODS + "/APPLICATION")
+        mockMvc.perform(put(ADMIN_PERIODS + "/APPLICATION")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -148,7 +238,7 @@ class AdminPeriodControllerTest {
             "{\"startAt\":\"invalid\",\"endAt\":\"2026-03-04T18:00:00\"}"
     })
     void 바디가_없거나_시간이_누락된_잘못된_형식이면_400_INVALID_INPUT(String body) throws Exception {
-        mockMvc.perform(put(PERIODS + "/APPLICATION")
+        mockMvc.perform(put(ADMIN_PERIODS + "/APPLICATION")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -161,7 +251,7 @@ class AdminPeriodControllerTest {
 
     @Test
     void 잘못된_type이면_400_INVALID_INPUT() throws Exception {
-        mockMvc.perform(put(PERIODS + "/UNKNOWN")
+        mockMvc.perform(put(ADMIN_PERIODS + "/UNKNOWN")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"startAt\":\"2026-03-02T09:00:00\",\"endAt\":\"2026-03-04T18:00:00\"}"))
@@ -177,7 +267,7 @@ class AdminPeriodControllerTest {
         given(periodService.setPeriod(eq(PeriodType.APPLICATION), any(PeriodRequest.class)))
                 .willThrow(new BusinessException(ErrorCode.INVALID_PERIOD));
 
-        mockMvc.perform(put(PERIODS + "/APPLICATION")
+        mockMvc.perform(put(ADMIN_PERIODS + "/APPLICATION")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"startAt\":\"2026-03-04T18:00:00\",\"endAt\":\"2026-03-02T09:00:00\"}"))
@@ -195,7 +285,7 @@ class AdminPeriodControllerTest {
         given(periodService.openPeriod(eq(PeriodType.SURVEY), eq(new OpenPeriodRequest(endAt))))
                 .willReturn(new PeriodResponse(now, endAt, PeriodStatus.OPEN));
 
-        mockMvc.perform(post(PERIODS + "/SURVEY/open")
+        mockMvc.perform(post(ADMIN_PERIODS + "/SURVEY/open")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"endAt\":\"2026-03-04T18:00:00\"}"))
@@ -216,7 +306,7 @@ class AdminPeriodControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"endAt\":null}"})
     void 지금_열기에서_만료일이_누락되면_400_MISSING_REQUIRED_FIELD(String body) throws Exception {
-        mockMvc.perform(post(PERIODS + "/APPLICATION/open")
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/open")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -232,13 +322,27 @@ class AdminPeriodControllerTest {
         given(periodService.openPeriod(eq(PeriodType.APPLICATION), any(OpenPeriodRequest.class)))
                 .willThrow(new BusinessException(ErrorCode.INVALID_PERIOD));
 
-        mockMvc.perform(post(PERIODS + "/APPLICATION/open")
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/open")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"endAt\":\"2026-03-01T00:00:00\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("INVALID_PERIOD"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{", "{\"endAt\":\"2026-03-04\"}"})
+    void 지금_열기에서_바디가_없거나_형식이_잘못되면_400_INVALID_INPUT(String body) throws Exception {
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/open")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+
+        verify(periodService, never()).openPeriod(any(), any());
     }
 
     // --- POST /api/v1/admin/periods/{type}/close ---
@@ -250,7 +354,7 @@ class AdminPeriodControllerTest {
         given(periodService.closePeriod(PeriodType.APPLICATION))
                 .willReturn(new PeriodResponse(startAt, closedAt, PeriodStatus.CLOSED));
 
-        mockMvc.perform(post(PERIODS + "/APPLICATION/close")
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/close")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
@@ -271,7 +375,7 @@ class AdminPeriodControllerTest {
         given(periodService.closePeriod(PeriodType.APPLICATION))
                 .willThrow(new BusinessException(ErrorCode.PERIOD_NOT_SET));
 
-        mockMvc.perform(post(PERIODS + "/APPLICATION/close")
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/close")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
@@ -284,19 +388,45 @@ class AdminPeriodControllerTest {
         given(periodService.closePeriod(PeriodType.SURVEY))
                 .willThrow(new BusinessException(ErrorCode.PERIOD_NOT_OPEN));
 
-        mockMvc.perform(post(PERIODS + "/SURVEY/close")
+        mockMvc.perform(post(ADMIN_PERIODS + "/SURVEY/close")
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("PERIOD_NOT_OPEN"));
     }
 
-    // --- 인증 / 인가 ---
+    // --- 지금 열기 / 닫기 공통 에러 ---
+
+    @ParameterizedTest
+    @ValueSource(strings = {"open", "close"})
+    void 지금_열기와_닫기에서_잘못된_type이면_400_INVALID_INPUT(String action) throws Exception {
+        mockMvc.perform(post(ADMIN_PERIODS + "/UNKNOWN/" + action)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"endAt\":\"2026-03-04T18:00:00\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INVALID_INPUT"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"open", "close"})
+    void 어드민이_아니면_지금_열기와_닫기는_403_FORBIDDEN(String action) throws Exception {
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/" + action)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.STUDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"endAt\":\"2026-03-04T18:00:00\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
+    // --- 어드민 API 인증 / 인가 ---
 
     @ParameterizedTest
     @EnumSource(value = Role.class, names = {"STUDENT", "TEACHER"})
     void 어드민이_아니면_403_FORBIDDEN(Role role) throws Exception {
-        mockMvc.perform(put(PERIODS + "/APPLICATION")
+        mockMvc.perform(put(ADMIN_PERIODS + "/APPLICATION")
                         .header(HttpHeaders.AUTHORIZATION, bearer(role))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"startAt\":\"2026-03-02T09:00:00\",\"endAt\":\"2026-03-04T18:00:00\"}"))
@@ -310,12 +440,12 @@ class AdminPeriodControllerTest {
     @Test
     void 만료된_토큰이면_401_TOKEN_EXPIRED() throws Exception {
         JwtProvider past = new JwtProvider(
-                new JwtProperties("test-secret-key-must-be-at-least-256-bits-long-0123456789",
+                new JwtProperties(SECRET,
                         Duration.ofMinutes(30), Duration.ofDays(14)),
                 Clock.fixed(Instant.now().minus(Duration.ofHours(1)), ZoneOffset.UTC));
         String expired = past.createAccessToken(1L, Role.ADMIN, "sid-1");
 
-        mockMvc.perform(put(PERIODS + "/APPLICATION")
+        mockMvc.perform(put(ADMIN_PERIODS + "/APPLICATION")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + expired)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"startAt\":\"2026-03-02T09:00:00\",\"endAt\":\"2026-03-04T18:00:00\"}"))
@@ -328,7 +458,7 @@ class AdminPeriodControllerTest {
 
     @Test
     void 인증_없이_요청하면_401_AUTHENTICATION_REQUIRED() throws Exception {
-        mockMvc.perform(post(PERIODS + "/APPLICATION/close"))
+        mockMvc.perform(post(ADMIN_PERIODS + "/APPLICATION/close"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
